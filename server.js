@@ -345,11 +345,26 @@ function retry(msg) {
   retryTimer = setTimeout(() => { retryTimer = null; connectTikTok(); }, 30000);
 }
 
+// TikTok cambia los nombres de los campos según la versión del protocolo:
+// se aceptan el formato antiguo (uniqueId, comment, likeCount, giftDetails)
+// y el nuevo (displayId/id, content, count, gift).
 const userOf = data => {
   const u = data.user || {};
-  const id = u.uniqueId || u.userId;
-  return id ? { id: String(id), name: u.nickname || u.uniqueId } : null;
+  const id = u.uniqueId || u.displayId || u.userId || u.idStr || u.id;
+  if (!id || id === '0') return null;
+  return { id: String(id), name: u.nickname || u.uniqueId || u.displayId || String(id) };
 };
+// Al conectarse, TikTok reenvía mensajes recientes: se ignoran los ya vistos (por su id)
+const seenMsgs = new Set();
+function isDuplicate(data) {
+  const id = data.common && (data.common.msgId || data.common.messageId);
+  if (!id || id === '0') return false;
+  if (seenMsgs.has(String(id))) return true;
+  seenMsgs.add(String(id));
+  if (seenMsgs.size > 2000) seenMsgs.delete(seenMsgs.values().next().value);
+  return false;
+}
+const firstUrl = img => img && ((img.url && img.url[0]) || (img.urlList && img.urlList[0])) || '';
 
 function connectTikTok() {
   const conn = new TikTokLiveConnection(USERNAME);
@@ -360,32 +375,38 @@ function connectTikTok() {
     .catch(err => retry('No se pudo conectar (¿estás en vivo?): ' + (err.message || err) + '.'));
 
   conn.on(WebcastEvent.MEMBER, data => {
+    if (isDuplicate(data)) return;
     const u = userOf(data);
     if (u) userJoined(u.id, u.name);
   });
 
   conn.on(WebcastEvent.LIKE, data => {
+    if (isDuplicate(data)) return;
     const u = userOf(data);
-    if (u) userLike(u.id, u.name, Number(data.likeCount) || 1);
+    if (u) userLike(u.id, u.name, Number(data.likeCount || data.count) || 1);
   });
 
   conn.on(WebcastEvent.CHAT, data => {
+    if (isDuplicate(data)) return;
     const u = userOf(data);
-    if (u && data.comment) userChat(u.id, u.name, data.comment);
+    const text = data.comment || data.content;
+    if (u && text) userChat(u.id, u.name, text);
   });
 
   conn.on(WebcastEvent.GIFT, data => {
+    if (isDuplicate(data)) return;
     const u = userOf(data);
-    const d = data.giftDetails || {};
+    const d = data.giftDetails || data.gift || {};
     if (!u) return;
-    // Regalos en combo (giftType 1) llegan muchas veces mientras dura la racha:
+    // Regalos en combo (tipo 1) llegan muchas veces mientras dura la racha:
     // solo se procesa el último mensaje, con la cantidad total.
-    if (d.giftType === 1 && !data.repeatEnd) return;
+    const type = d.giftType ?? d.type;
+    if (type === 1 && !data.repeatEnd) return;
     userGift(u.id, u.name, {
-      name: d.giftName || 'Regalo',
-      diamonds: d.diamondCount || 1,
-      count: data.repeatCount || 1,
-      image: (d.giftImage && d.giftImage.url && d.giftImage.url[0]) || '',
+      name: d.giftName || d.name || 'Regalo',
+      diamonds: Number(d.diamondCount) || 1,
+      count: Number(data.repeatCount || data.comboCount) || 1,
+      image: firstUrl(d.giftImage) || firstUrl(d.image) || firstUrl(d.icon),
     });
   });
 

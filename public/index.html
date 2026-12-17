@@ -91,7 +91,7 @@ const seated = () => seats.filter(Boolean);
 
 function makePerson(id, name, look) {
   return {
-    id, name: name.length > 12 ? name.slice(0, 11) + '…' : name, fullName: name,
+    id, name, fullName: name, label: null,       // label = tamaño de letra calculado para el nombre
     x: DOOR_IN.x, y: DOOR_IN.y, path: [], seat: -1, leaving: false,
     sitting: false, dir: 'down', t: Math.random() * 10, born: performance.now(),
     speed: 105 + Math.random() * 30,
@@ -410,14 +410,44 @@ function drawPerson(p) {
   }
 }
 
+// El nombre nunca se recorta: se usa la letra más grande (14 → 8 px) con la que cabe
+// en el ancho de una silla; si aun así no cabe, se parte en dos líneas.
+const LABEL_SIZES = [14, 13, 12, 11, 10, 9, 8];
+function layoutLabel(name) {
+  const maxW = COL_GAP - 10;
+  for (const size of LABEL_SIZES) {
+    ctx.font = `bold ${size}px sans-serif`;
+    if (ctx.measureText(name).width <= maxW) return { size, lines: [name] };
+  }
+  // dos líneas a 9 px, partiendo por el carácter que mejor reparte el ancho
+  const size = 9;
+  ctx.font = `bold ${size}px sans-serif`;
+  const chars = [...name];
+  // se prefiere partir en un espacio; si no hay, en cualquier carácter
+  const spaces = chars.map((c, i) => c === ' ' ? i : -1).filter(i => i > 0);
+  const cuts = spaces.length ? spaces : chars.map((_, i) => i).slice(1);
+  let best = cuts[0] || 1, bestW = Infinity;
+  for (const i of cuts) {
+    const w = Math.max(ctx.measureText(chars.slice(0, i).join('')).width,
+                       ctx.measureText(chars.slice(i).join('')).width);
+    if (w < bestW) { bestW = w; best = i; }
+  }
+  return { size, lines: [chars.slice(0, best).join('').trim(), chars.slice(best).join('').trim()] };
+}
+
 function drawLabel(p) {
+  if (!p.label || p.label.name !== p.name) p.label = { name: p.name, ...layoutLabel(p.name) };
+  const { size, lines } = p.label;
   const sit = p.sitting ? 18 : 0;
-  const y = Math.round(p.y) - 80 + sit;
-  ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
-  const w = ctx.measureText(p.name).width + 10;
+  const bottom = Math.round(p.y) - 75 + sit;           // borde inferior de la etiqueta
+  const lh = size + 3;
+  ctx.font = `bold ${size}px sans-serif`; ctx.textAlign = 'center';
+  const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 10;
+  const h = lines.length * lh + 4;
   ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.fillRect(Math.round(p.x - w / 2), y - 13, w, 18);
-  ctx.fillStyle = '#fff'; ctx.fillText(p.name, Math.round(p.x), y);
+  ctx.fillRect(Math.round(p.x - w / 2), bottom - h, w, h);
+  ctx.fillStyle = '#fff';
+  lines.forEach((l, i) => ctx.fillText(l, Math.round(p.x), bottom - h + 2 + (i + 1) * lh - 4));
 }
 
 // Burbuja de comentario debajo del personaje
