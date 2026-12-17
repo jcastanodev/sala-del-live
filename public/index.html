@@ -269,12 +269,29 @@ function gift(id, name, g, look) {
   rosterChanged();   // para que se guarde (y se recupere al actualizar)
 }
 
+// Corazones (tap tap): burbuja con ❤️ y aura roja que aparecen y se van.
+// Si sigue tocando mientras se ve, se queda y suma la cantidad.
+const LIKE_LIFE = 2.5;              // segundos visibles tras el último corazón
+function like(id, count) {
+  sfx.like();
+  const p = seats.find(q => q && q.id === id);
+  if (!p) return;
+  const fx = p.likeFx && p.likeFx.t < LIKE_LIFE ? p.likeFx : { t: 0, count: 0, born: 0 };
+  if (!fx.count) fx.born = 0;       // recién aparece: rebote
+  fx.count += count || 1;
+  fx.t = Math.min(fx.t, 0.3);       // reinicia la cuenta atrás (sin repetir la entrada)
+  fx.hit = 0;                       // pequeño latido en cada corazón
+  p.likeFx = fx;
+}
+
 function update(dt) {
   for (const p of people) {
     if (p.wait > 0) { p.wait -= dt; p.born = performance.now(); continue; }
     p.t += dt;
     if (p.bubble && (p.bubble.t += dt) > p.bubble.life) p.bubble = null;
     if (p.gifts) p.giftT += dt;
+    if (p.likeFx) { p.likeFx.t += dt; p.likeFx.born += dt; p.likeFx.hit += dt;
+                    if (p.likeFx.t > LIKE_LIFE) p.likeFx = null; }
     let move = p.speed * dt;
     while (move > 0 && p.path.length) {
       const wp = p.path[0], dx = wp.x - p.x, dy = wp.y - p.y, d = Math.hypot(dx, dy);
@@ -354,6 +371,7 @@ function drawPerson(p) {
 
   // aura de regalo (detrás del personaje)
   if (p.gifts && p.gifts.length) drawAura(p, X, Y - (sit ? 30 : 36));
+  if (p.likeFx) drawLikeAura(p, X, Y - (sit ? 30 : 36));
 
   // sombra
   ctx.fillStyle = 'rgba(0,0,0,0.25)';
@@ -548,6 +566,64 @@ function drawAura(p, cx, cy) {
   ctx.restore();
 }
 
+// Opacidad del efecto de corazones: entra rápido, se mantiene y se desvanece al final
+function likeAlpha(fx) {
+  return Math.min(1, fx.born / 0.2, (LIKE_LIFE - fx.t) / 0.6);
+}
+
+function drawLikeAura(p, cx, cy) {
+  const fx = p.likeFx, a = Math.max(0, likeAlpha(fx));
+  const beat = Math.max(0, 1 - fx.hit / 0.3);              // latido al recibir un corazón
+  const r = 40 + Math.sin(p.t * 6) * 3 + beat * 8;
+  ctx.save();
+  const g = ctx.createRadialGradient(cx, cy, 6, cx, cy, r);
+  g.addColorStop(0, hexA('#ff3b5c', 0.7 * a));
+  g.addColorStop(0.55, hexA('#ff3b5c', 0.35 * a));
+  g.addColorStop(1, hexA('#ff3b5c', 0));
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(cx, cy, r * 0.8, r, 0, 0, Math.PI * 2); ctx.fill();
+  // corazoncitos que suben
+  ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
+  for (let i = 0; i < 4; i++) {
+    const ph = (fx.t * 0.8 + i / 4) % 1;
+    ctx.globalAlpha = (1 - ph) * a;
+    ctx.fillStyle = '#ff3b5c';
+    ctx.fillText('❤', cx + Math.sin(i * 2.1 + p.t * 2) * 20, cy + 26 - ph * 64);
+  }
+  ctx.restore();
+}
+
+// Burbuja del corazón: a la izquierda (los regalos van a la derecha)
+function drawLike(p) {
+  const fx = p.likeFx; if (!fx) return;
+  const a = Math.max(0, likeAlpha(fx));
+  const X = Math.round(p.x), cy = Math.round(p.y) - (p.sitting ? 30 : 36);
+  const pop = fx.born < 0.4 ? 1 + Math.sin(fx.born / 0.4 * Math.PI) * 0.5 : 1;
+  const beat = 1 + Math.max(0, 1 - fx.hit / 0.25) * 0.15;
+  const bx = X - 38, by = cy - 2 + Math.sin(p.t * 2.5 + 1) * 2;
+  const R = 14 * pop * beat;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = '#1b1424';
+  ctx.beginPath(); ctx.arc(bx, by, R + 2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff3b5c';
+  ctx.beginPath(); ctx.arc(bx, by, R, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = hexA('#ffffff', 0.35);
+  ctx.beginPath(); ctx.arc(bx, by, R - 3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#000';
+  ctx.font = `${Math.round(R * 1.2)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('❤️', bx, by + 1);
+  ctx.textBaseline = 'alphabetic';
+  if (fx.count > 1) {
+    const t = 'x' + fx.count;
+    ctx.font = 'bold 11px sans-serif';
+    const w = ctx.measureText(t).width + 8;
+    ctx.fillStyle = '#1b1424'; ctx.fillRect(bx - w / 2, by + R - 2, w, 14);   // debajo, centrado
+    ctx.fillStyle = '#ffb3c1'; ctx.fillText(t, bx, by + R + 9);
+  }
+  ctx.restore();
+}
+
 function hexA(hex, a) {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
@@ -629,6 +705,7 @@ function render() {
   const visible = people.filter(p => !(p.wait > 0));
   visible.forEach(drawLabel);
   visible.forEach(drawGifts);
+  visible.forEach(drawLike);
   visible.filter(p => p.bubble).sort((a, b) => a.bubble.t - b.bubble.t).reverse().forEach(drawBubble);
   drawHud();
   ctx.restore();
@@ -726,7 +803,7 @@ function connect() {
     if (m.type === 'join') join(m.id, m.name, m.look);
     if (m.type === 'chat') chat(m.id, m.name, m.text, m.look);
     if (m.type === 'gift') gift(m.id, m.name, m.gift, m.look);
-    if (m.type === 'like') sfx.like();
+    if (m.type === 'like') like(m.id, m.count);
     if (m.type === 'look') { const p = seats.find(q => q && q.id === m.id); if (p) applyLook(p, m.look); }
     if (m.type === 'kick') kick(m.id);
     if (m.type === 'config') setLayout(m.rows, m.cols || 3);
@@ -744,7 +821,7 @@ addEventListener('keydown', e => {
   if (e.key === '5') for (let i = 0; i < 5; i++) setTimeout(testJoin, i * 400);
   if (e.key === 'r' || e.key === 'R') { people = []; seats = new Array(SEATS).fill(null); rosterChanged(); }
   if ((e.key === 'g' || e.key === 'G') && seated().length) { const p = pick(seated()); gift(p.id, p.name, pick(TEST_GIFTS)); }
-  if (e.key === 'l' || e.key === 'L') sfx.like();
+  if ((e.key === 'l' || e.key === 'L') && seated().length) like(pick(seated()).id, 1 + Math.floor(Math.random() * 15));
   if ((e.key === 'c' || e.key === 'C') && seated().length) { const p = pick(seated()); chat(p.id, p.name, pick(COMMENTS)); }
 });
 const TEST_GIFTS = [{ name: 'Rosa', emoji: '🌹', diamonds: 1 }, { name: 'Donut', emoji: '🍩', diamonds: 30 },
