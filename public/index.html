@@ -13,7 +13,8 @@
 <script>
 // =====================================================================
 //  Sala del Live: cada espectador que entra camina hasta una silla.
-//  Teclas de prueba: T = entra alguien, 5 = entran 5, C = comentario, G = regalo, R = reiniciar.
+//  Teclas de prueba: T = entra alguien, 5 = entran 5, C = comentario, G = regalo, L = tap tap, R = reiniciar.
+//  URL ?mute=1 = sin sonido.
 //  URL ?demo=1 = entra alguien cada 1,5 s automáticamente.
 // =====================================================================
 // La sala es una matriz de FILAS × COLUMNAS (se cambia desde el panel).
@@ -170,6 +171,7 @@ function join(id, name, look) {
   p.wait = nextEntry - now; nextEntry += 0.6;
   assignSeat(p, 0);
   banner = { text: '¡Bienvenid@ ' + p.name + '!', t: 0 };
+  sfx.join(p.wait);                  // suena cuando aparece por la puerta
   rosterChanged();
   return p;
 }
@@ -224,6 +226,7 @@ function chat(id, name, text, look) {
   if (!p) p = join(id, name, look);
   if (!p) return;
   applyLook(p, look);
+  sfx.chat();
   p.bubble = { text: String(text), t: 0, life: Math.min(14, 4 + text.length * 0.08) };
 }
 
@@ -256,6 +259,7 @@ function gift(id, name, g, look) {
   if (!p) return;
   applyLook(p, look);
   const count = g.count || 1;
+  sfx.gift((g.diamonds || 1) * count);
   p.gifts = p.gifts || [];
   p.gifts.push({ name: g.name, emoji: g.emoji || '🎁', image: g.image || '', count,
                  color: auraColor((g.diamonds || 1) * count) });
@@ -638,6 +642,68 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 
+// ---------- Sonidos ----------
+// Se generan con Web Audio (no hay archivos). Un sonido distinto por evento:
+// entrar = campanita de puerta, comentar = burbuja, tap tap = "pop", regalo = destellos
+// (más notas y más agudas cuanto más vale). URL ?mute=1 = sin sonido.
+const MUTED = new URLSearchParams(location.search).has('mute');
+let audio = null, master = null;
+function ac() {
+  if (MUTED) return null;
+  if (!audio) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audio = new AC();
+    master = audio.createGain(); master.gain.value = 0.35; master.connect(audio.destination);
+  }
+  if (audio.state === 'suspended') audio.resume().catch(() => {});
+  return audio;
+}
+// En un navegador normal el audio necesita un clic o una tecla; en OBS suena directo.
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => ac(), { once: true }));
+
+// Una nota: frecuencia (o barrido from→to), forma de onda, inicio, duración y volumen
+function tone({ freq, to, type = 'sine', at = 0, dur = 0.15, vol = 0.5 }) {
+  const a = ac(); if (!a) return;
+  const t = a.currentTime + at;
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+const sfx = {
+  join(delay = 0) {            // "ding-dong" ascendente
+    tone({ freq: 659, type: 'triangle', at: delay, dur: 0.35, vol: 0.45 });
+    tone({ freq: 988, type: 'triangle', at: delay + 0.13, dur: 0.5, vol: 0.4 });
+  },
+  chat() {                     // burbuja que sube
+    tone({ freq: 420, to: 900, type: 'sine', dur: 0.12, vol: 0.5 });
+    tone({ freq: 700, to: 1300, type: 'sine', at: 0.07, dur: 0.1, vol: 0.3 });
+  },
+  _lastLike: 0,
+  like() {                     // "pop" corto (como mucho ~8 por segundo)
+    const now = performance.now();
+    if (now - this._lastLike < 120) return;
+    this._lastLike = now;
+    const f = 1100 + Math.random() * 500;
+    tone({ freq: f, to: f * 0.5, type: 'square', dur: 0.06, vol: 0.18 });
+  },
+  gift(value) {                // destellos: más notas cuanto más vale
+    const notes = [784, 988, 1175, 1568, 1976, 2349];
+    const n = value >= 1000 ? 6 : value >= 100 ? 5 : value >= 10 ? 4 : 3;
+    for (let i = 0; i < n; i++)
+      tone({ freq: notes[i], type: 'triangle', at: i * 0.07, dur: 0.4, vol: 0.35 });
+    if (value >= 1000) tone({ freq: 196, to: 392, type: 'sawtooth', dur: 0.6, vol: 0.12 });  // golpe grave
+  },
+};
+
+
 // ---------- Conexión con el servidor ----------
 let wsOk = false, socket = null, rosterTimer = null;
 // Le cuenta al servidor (y al panel) quién está sentado en cada silla
@@ -660,6 +726,7 @@ function connect() {
     if (m.type === 'join') join(m.id, m.name, m.look);
     if (m.type === 'chat') chat(m.id, m.name, m.text, m.look);
     if (m.type === 'gift') gift(m.id, m.name, m.gift, m.look);
+    if (m.type === 'like') sfx.like();
     if (m.type === 'look') { const p = seats.find(q => q && q.id === m.id); if (p) applyLook(p, m.look); }
     if (m.type === 'kick') kick(m.id);
     if (m.type === 'config') setLayout(m.rows, m.cols || 3);
@@ -677,6 +744,7 @@ addEventListener('keydown', e => {
   if (e.key === '5') for (let i = 0; i < 5; i++) setTimeout(testJoin, i * 400);
   if (e.key === 'r' || e.key === 'R') { people = []; seats = new Array(SEATS).fill(null); rosterChanged(); }
   if ((e.key === 'g' || e.key === 'G') && seated().length) { const p = pick(seated()); gift(p.id, p.name, pick(TEST_GIFTS)); }
+  if (e.key === 'l' || e.key === 'L') sfx.like();
   if ((e.key === 'c' || e.key === 'C') && seated().length) { const p = pick(seated()); chat(p.id, p.name, pick(COMMENTS)); }
 });
 const TEST_GIFTS = [{ name: 'Rosa', emoji: '🌹', diamonds: 1 }, { name: 'Donut', emoji: '🍩', diamonds: 30 },

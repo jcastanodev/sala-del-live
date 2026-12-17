@@ -153,6 +153,14 @@ function resetScores() {
   scheduleBanner(); sendState();
 }
 
+function removeScore(id) {
+  const s = scores.get(id);
+  if (!s) return;
+  scores.delete(id); saveScores();
+  logEvent('scores', id, s.name, `Quitado del top (${s.points} puntos)`);
+  scheduleBanner(); sendState();
+}
+
 // El banner se actualiza como mucho ~3 veces por segundo (los corazones llegan en ráfagas)
 let bannerTimer = null;
 function scheduleBanner() {
@@ -245,10 +253,19 @@ function userGift(id, name, gift) {
   addPoints(id, name, 'gift', gift.diamonds * gift.count);
 }
 
-// Corazones (tap tap): no se muestran en la sala, solo suman puntos
+// Si no está en la sala, entra (igual que al comentar o regalar).
+// El overlay ignora el aviso si ya está sentado.
+function ensureInRoom(id, name) {
+  if (config.blocked[id]) return;
+  touch(id); autoKicked.delete(id);
+  if (!roster.some(p => p.id === id)) send('overlay', { type: 'join', id, name, look: lookOf(id) });
+}
+
+// Corazones (tap tap): suman puntos, suenan y, si no está en la sala, lo hacen entrar
 function userLike(id, name, count) {
   if (config.blocked[id] || !(count > 0)) return;
-  touch(id);
+  ensureInRoom(id, name);
+  send('overlay', { type: 'like', id, count });   // solo para el sonido
   addPoints(id, name, 'like', count);
 }
 
@@ -362,6 +379,7 @@ wss.on('connection', ws => {
     if (m.type === 'block') block(m.id, m.name);
     if (m.type === 'unblock') unblock(m.id);
     if (m.type === 'resetScores') resetScores();
+    if (m.type === 'removeScore' && m.id) removeScore(m.id);
     if (m.type === 'randomLook' && m.id) changeLook(m.id, m.name, null, 'aspecto aleatorio (panel)');
     if (m.type === 'setLook' && m.id) { const l = validLook(m.look); if (l) changeLook(m.id, m.name, l, 'aspecto editado (panel)'); }
     // herramientas de desarrollador (pasan por los mismos filtros que TikTok)
@@ -457,7 +475,8 @@ function connectTikTok() {
     // Regalos en combo (tipo 1) llegan muchas veces mientras dura la racha:
     // solo se procesa el último mensaje, con la cantidad total.
     const type = d.giftType ?? d.type;
-    if (type === 1 && !data.repeatEnd) return;
+    // Mientras dura la racha, entra a la sala desde el primer mensaje.
+    if (type === 1 && !data.repeatEnd) return ensureInRoom(u.id, u.name);
     userGift(u.id, u.name, {
       name: d.giftName || d.name || 'Regalo',
       diamonds: Number(d.diamondCount) || 1,
