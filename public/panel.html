@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Panel · Sala del Live</title>
+<style>
+  :root { --bg:#14111c; --card:#1f1a2b; --line:#342b45; --text:#ece8f4; --muted:#9a90ad;
+          --pink:#ff4f9a; --green:#2ecc71; --orange:#e67e22; --red:#e74c3c; --blue:#4aa3ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap: wrap; }
+  header h1 { margin:0; font-size:18px; color: var(--pink); }
+  .pill { padding:3px 10px; border-radius:99px; background:var(--card); border:1px solid var(--line); color:var(--muted); font-size:12px; }
+  .pill b { color: var(--text); font-weight:600; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--orange); }
+  .dot.ok { background: var(--green); }
+  main { display:grid; grid-template-columns: 360px 1fr; gap:16px; padding:16px 20px; align-items:start; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
+  h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); display:flex; justify-content:space-between; }
+  button { font:inherit; border:1px solid var(--line); background:#2a2338; color:var(--text); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  button:hover { border-color: var(--muted); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.red { color:#ffb3ab; } button.red:hover { border-color: var(--red); }
+  button.big { font-size:20px; width:42px; height:38px; padding:0; }
+  button.primary { background: var(--pink); border-color: var(--pink); color:#fff; font-weight:600; }
+  input { font:inherit; background:#15111e; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; width:100%; }
+  .dims { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .stepper { display:flex; align-items:center; justify-content:space-between; gap:6px; background:#15111e;
+             border:1px solid var(--line); border-radius:8px; padding:6px; }
+  .stepper .lab { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .stepper .n { font-size:24px; font-weight:700; min-width:30px; text-align:center; }
+  .stepper button.big { width:34px; height:32px; font-size:18px; }
+  .matrix-wrap { margin-top:12px; }
+  .matrix-lbl { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin:0 2px 4px; }
+  .matrix { display:grid; gap:4px; }
+  .cell { aspect-ratio: 1; max-height:44px; border-radius:6px; background:#2a2338; border:1px solid var(--line);
+          display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:hidden; font-size:10px; color:var(--muted); }
+  .cell.on { background:#4a2a52; border-color: var(--pink); color:#fff; }
+  .cell b { font-size:11px; }
+  .cell span { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 2px; font-size:9px; }
+  .muted { color:var(--muted); font-size:12px; }
+  .list { max-height: 340px; overflow:auto; }
+  .item { display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid #2a2338; }
+  .item:last-child { border-bottom:0; }
+  .item .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .seat { color:var(--muted); font-variant-numeric: tabular-nums; width:28px; }
+  .item.person { flex-wrap: wrap; row-gap:4px; }
+  .item.person .name { flex: 1 1 calc(100% - 40px); font-weight:600; }
+  .item.person .acts { display:flex; gap:4px; margin-left:36px; flex-wrap:wrap; }
+  .item.person .acts button { font-size:12px; padding:2px 7px; }
+  .events { max-height: calc(100vh - 140px); overflow:auto; }
+  .ev { display:grid; grid-template-columns: 62px 92px 1fr auto; gap:8px; align-items:start; padding:6px 0; border-bottom:1px solid #2a2338; }
+  .ev .time { color:var(--muted); font-variant-numeric: tabular-nums; font-size:12px; padding-top:2px; }
+  .tag { font-size:11px; padding:2px 6px; border-radius:4px; text-align:center; font-weight:600; }
+  .t-join { background:#1d3b2a; color:#7dffae; } .t-chat { background:#1c2c45; color:#9ccaff; }
+  .t-kick, .t-block { background:#45201c; color:#ffb3ab; } .t-unblock, .t-rows, .t-scores { background:#3a3320; color:#ffe08a; }
+  .t-blocked { background:#2d2d2d; color:#aaa; }
+  .ev .who b { font-weight:600; } .ev .who .txt { color:#d6d0e2; word-break: break-word; }
+  .ev .acts { display:flex; gap:4px; }
+  .ev .acts button { font-size:12px; padding:2px 7px; }
+  .form { display:grid; gap:8px; margin-bottom:12px; }
+  .form .line { display:flex; gap:8px; }
+  .empty { color:var(--muted); font-style: italic; padding:6px 0; }
+  .filters { display:flex; gap:10px; font-size:12px; color:var(--muted); text-transform:none; letter-spacing:0; }
+  .filters label { cursor:pointer; }
+  .t-gift { background:#3d2a12; color:#ffc46b; }
+  .t-look { background:#2c1f45; color:#d3b4ff; }
+  .editor { display:flex; gap:14px; }
+  .editor canvas { background:#15111e; border:1px solid var(--line); border-radius:8px; image-rendering: pixelated; flex:none; }
+  .editor .opts { flex:1; display:grid; gap:6px; }
+  .sw-row { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+  .sw-row .lbl { width:52px; font-size:11px; color:var(--muted); }
+  .sw { width:20px; height:20px; border-radius:5px; border:2px solid transparent; padding:0; cursor:pointer; }
+  .sw.sel { border-color:#fff; box-shadow:0 0 0 1px #000 inset; }
+  .st { font-size:11px; padding:2px 6px; }
+  .st.sel { background: var(--pink); border-color: var(--pink); color:#fff; }
+  .gifts { display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; }
+  .gift { display:flex; flex-direction:column; align-items:center; gap:1px; padding:6px 2px; border-radius:8px; border:1px solid var(--line); background:#2a2338; cursor:pointer; }
+  .gift:hover { border-color: var(--muted); }
+  .gift .em { font-size:22px; line-height:1.1; }
+  .gift .gn { font-size:11px; }
+  .gift .gd { font-size:10px; color:var(--muted); }
+  .gift .bar { width:70%; height:3px; border-radius:2px; margin-top:2px; }
+  .legend { display:flex; flex-wrap:wrap; gap:8px; font-size:11px; color:var(--muted); margin-top:8px; }
+  .legend span::before { content:''; display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--c); margin-right:4px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Panel · Sala del Live</h1>
+  <span class="pill"><span class="dot" id="srvDot"></span>Servidor</span>
+  <span class="pill" id="tiktok">TikTok: …</span>
+  <span class="pill" id="overlays">Overlays abiertos: <b>0</b></span>
+  <span class="pill" id="bannersPill">Banners abiertos: <b>0</b></span>
+  <span class="pill" id="remembered" title="Usuarios cuya apariencia se recuerda (los más recientes)">Apariencias guardadas: <b>0</b></span>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>Sala (filas × columnas) <span id="capacity"></span></h2>
+      <div class="dims">
+        <div class="stepper">
+          <button class="big" id="rowsMinus" title="Quitar una fila">−</button>
+          <div style="text-align:center"><div class="n" id="rowsN">–</div><div class="lab">filas</div></div>
+          <button class="big" id="rowsPlus" title="Añadir una fila">+</button>
+        </div>
+        <div class="stepper">
+          <button class="big" id="colsMinus" title="Quitar una columna">−</button>
+          <div style="text-align:center"><div class="n" id="colsN">–</div><div class="lab">columnas</div></div>
+          <button class="big" id="colsPlus" title="Añadir una columna">+</button>
+        </div>
+      </div>
+      <div class="matrix-wrap">
+        <div class="matrix-lbl"><span>🚪 entrada (silla 1)</span><span>salida 🚪</span></div>
+        <div class="matrix" id="matrix"></div>
+      </div>
+      <p class="muted" style="margin:10px 0 0">Si la sala se achica y no caben todos, se van los que llevan más tiempo.
+        Para que se vea grande en el celular, que quede más o menos cuadrada (p. ej. 3×3 o 4×4).</p>
+    </section>
+
+    <section>
+      <h2>En la sala <span id="rosterCount"></span></h2>
+      <div class="list" id="roster"></div>
+    </section>
+
+    <section id="editorBox" hidden>
+      <h2><span id="editorTitle">Apariencia</span> <button id="editorClose" title="Cerrar">✕</button></h2>
+      <div class="editor">
+        <canvas id="preview" width="72" height="104"></canvas>
+        <div class="opts" id="editorOpts"></div>
+      </div>
+      <div class="line" style="display:flex; gap:8px; margin-top:10px">
+        <button class="primary" id="editorRandom">🎲 Aleatorio</button>
+        <span class="muted" style="align-self:center">Los cambios se ven al instante en la sala.</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Top de puntos <span id="scoredCount"></span></h2>
+      <div class="list" id="topList"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:8px">
+        <span class="muted">💬 +1 · ❤️ +1 · 🎁 +10 por 💎</span>
+        <button class="red" id="resetScores">Reiniciar puntos</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Bloqueados <span id="blockedCount"></span></h2>
+      <div class="list" id="blocked"></div>
+    </section>
+
+    <section>
+      <h2>Desarrollador</h2>
+      <div class="form">
+        <label class="muted">Añadir persona a la sala</label>
+        <div class="line">
+          <input id="joinName" placeholder="Nombre (vacío = aleatorio)">
+          <button class="primary" id="joinBtn">Añadir</button>
+        </div>
+      </div>
+      <div class="form">
+        <label class="muted">Comentar como un usuario (si no está sentado, entra)</label>
+        <input id="chatName" placeholder="Nombre del usuario" list="rosterNames">
+        <datalist id="rosterNames"></datalist>
+        <div class="line">
+          <input id="chatText" placeholder="Comentario">
+          <button class="primary" id="chatBtn">Enviar</button>
+        </div>
+      </div>
+      <p class="muted" style="margin:0">Pasan por los mismos filtros que TikTok: un usuario bloqueado no entra.</p>
+    </section>
+
+    <section>
+      <h2>Simular corazones</h2>
+      <div class="form" style="margin:0">
+        <div class="line">
+          <input id="likeName" placeholder="Usuario (vacío = alguien de la sala)" list="rosterNames">
+          <input id="likeCount" type="number" min="1" max="9999" value="10" style="width:80px" title="Cantidad">
+          <button class="primary" id="likeBtn">❤️ Dar</button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Simular regalo</h2>
+      <div class="form">
+        <div class="line">
+          <input id="giftName" placeholder="Usuario (vacío = alguien de la sala)" list="rosterNames">
+          <input id="giftCount" type="number" min="1" max="999" value="1" style="width:70px" title="Cantidad">
+        </div>
+      </div>
+      <div class="gifts" id="giftGrid"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Eventos
+      <span class="filters">
+        <label><input type="checkbox" id="fJoin" checked style="width:auto"> entradas</label>
+        <label><input type="checkbox" id="fChat" checked style="width:auto"> comentarios</label>
+        <label><input type="checkbox" id="fGift" checked style="width:auto"> regalos</label>
+        <label><input type="checkbox" id="fOther" checked style="width:auto"> otros</label>
+      </span>
+    </h2>
+    <div class="events" id="events"></div>
+    <p class="muted" style="margin:8px 0 0">Se muestran los últimos 100 eventos.</p>
+  </section>
+</main>
+
+<script src="/sprite.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let ws = null, state = { rows: 4, minRows: 1, maxRows: 10, roster: [], blocked: [] };
+let events = [];
+
+// Crea elementos sin usar innerHTML (los nombres de TikTok pueden traer cualquier cosa)
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+const btn = (text, onclick, cls = '') => el('button', { textContent: text, onclick, className: cls });
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+
+const kick = (id, name) => send({ type: 'kick', id, name });
+const block = (id, name) => { if (confirm(`¿Bloquear a ${name}? Aunque comente no volverá a entrar a la sala.`)) send({ type: 'block', id, name }); };
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => { $('srvDot').classList.add('ok'); send({ type: 'hello', role: 'panel' }); };
+  ws.onclose = () => { $('srvDot').classList.remove('ok'); setTimeout(connect, 2000); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'state') { state = m; renderState(); }
+    if (m.type === 'events') { events = m.events.slice(-MAX_EVENTS); scheduleEvents(); }
+    if (m.type === 'event') { events.push(m.event); if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS); scheduleEvents(); }
+  };
+}
+
+function renderState() {
+  $('rowsN').textContent = state.rows;
+  $('colsN').textContent = state.cols;
+  $('capacity').textContent = `${state.rows * state.cols} sillas`;
+  $('rowsMinus').disabled = state.rows <= state.minRows;
+  $('rowsPlus').disabled = state.rows >= state.maxRows;
+  $('colsMinus').disabled = state.cols <= state.minCols;
+  $('colsPlus').disabled = state.cols >= state.maxCols;
+  renderMatrix();
+  $('tiktok').textContent = 'TikTok: ' + state.tiktok;
+  $('overlays').replaceChildren('Overlays abiertos: ', el('b', { textContent: state.overlays }));
+
+  const isBlocked = new Set(state.blocked.map(b => b.id));
+  $('rosterCount').textContent = `${state.roster.length}/${state.rows * state.cols}`;
+  $('roster').replaceChildren(...(state.roster.length ? state.roster.map(p => el('div', { className: 'item person' },
+    el('span', { className: 'seat', textContent: '#' + p.seat }),
+    el('span', { className: 'name', textContent: p.name, title: p.id }),
+    el('div', { className: 'acts' },
+    btn('💬 Comentar', () => { $('chatName').value = p.name; $('chatText').focus(); }),
+    btn('🎁 Regalo', () => { $('giftName').value = p.name; }),
+    btn('🎨 Aspecto', () => { editing = p.id; renderEditor(); $('editorBox').scrollIntoView({ block: 'nearest' }); }),
+    btn('Sacar', () => kick(p.id, p.name)),
+    btn('Bloquear', () => block(p.id, p.name), 'red'),
+  ))) : [el('div', { className: 'empty', textContent: state.overlays ? 'La sala está vacía' : 'Abre el overlay para ver quién está en la sala' })]));
+
+  $('blockedCount').textContent = state.blocked.length || '';
+  $('blocked').replaceChildren(...(state.blocked.length ? state.blocked.map(b => el('div', { className: 'item' },
+    el('span', { className: 'name', textContent: b.name, title: b.id }),
+    btn('Desbloquear', () => send({ type: 'unblock', id: b.id })),
+  )) : [el('div', { className: 'empty', textContent: 'Nadie bloqueado' })]));
+
+  $('rosterNames').replaceChildren(...state.roster.map(p => el('option', { value: p.name })));
+  $('bannersPill').replaceChildren('Banners abiertos: ', el('b', { textContent: state.banners || 0 }));
+  $('remembered').replaceChildren('Apariencias guardadas: ', el('b', { textContent: `${state.remembered}/${state.maxRemembered}` }));
+  renderEditor();
+  renderTop();
+  scheduleEvents();   // para actualizar los botones de bloquear
+}
+
+const LABEL = { look: 'Aspecto', join: 'Entró', chat: 'Comentó', kick: 'Sacado', block: 'Bloqueado', unblock: 'Desbloqueado',
+                rows: 'Sala', scores: 'Puntos', gift: 'Regalo', 'join-blocked': 'Entró (bloq.)', 'chat-blocked': 'Comentó (bloq.)',
+                'gift-blocked': 'Regalo (bloq.)' };
+const TAGCLASS = { 'join-blocked': 't-blocked', 'chat-blocked': 't-blocked', 'gift-blocked': 't-blocked' };
+
+// Límite de eventos que guarda y muestra el panel (los más recientes).
+// Si llegan muchos de golpe, la lista se redibuja como mucho 4 veces por segundo.
+const MAX_EVENTS = 150, SHOWN_EVENTS = 100;
+let eventsTimer = null;
+function scheduleEvents() {
+  if (eventsTimer) return;
+  eventsTimer = setTimeout(() => { eventsTimer = null; renderEvents(); }, 250);
+}
+
+function renderEvents() {
+  const box = $('events');
+  const atTop = box.scrollTop < 20;
+  const isBlocked = new Set(state.blocked.map(b => b.id));
+  const show = ev => ev.type.startsWith('join') ? $('fJoin').checked
+                   : ev.type.startsWith('chat') ? $('fChat').checked
+                   : ev.type.startsWith('gift') ? $('fGift').checked : $('fOther').checked;
+  const list = events.filter(show).slice(-SHOWN_EVENTS).reverse();
+  box.replaceChildren(...(list.length ? list.map(ev => {
+    const time = new Date(ev.time).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const who = el('div', { className: 'who' },
+      ev.name ? el('b', { textContent: ev.name }) : null,
+      ev.text ? el('span', { className: 'txt', textContent: (ev.name ? ': ' : '') + ev.text }) : null);
+    const acts = el('div', { className: 'acts' });
+    if (ev.id && ['join', 'chat', 'gift'].includes(ev.type)) {
+      acts.append(btn('Sacar', () => kick(ev.id, ev.name)));
+      if (!isBlocked.has(ev.id)) acts.append(btn('Bloquear', () => block(ev.id, ev.name), 'red'));
+    }
+    return el('div', { className: 'ev' },
+      el('span', { className: 'time', textContent: time }),
+      el('span', { className: 'tag ' + (TAGCLASS[ev.type] || 't-' + ev.type), textContent: LABEL[ev.type] || ev.type }),
+      who, acts);
+  }) : [el('div', { className: 'empty', textContent: 'Todavía no hay eventos' })]));
+  if (atTop) box.scrollTop = 0;
+}
+
+const setLayout = (rows, cols) => send({ type: 'setLayout', rows, cols });
+$('rowsMinus').onclick = () => setLayout(state.rows - 1, state.cols);
+$('rowsPlus').onclick = () => setLayout(state.rows + 1, state.cols);
+$('colsMinus').onclick = () => setLayout(state.rows, state.cols - 1);
+$('colsPlus').onclick = () => setLayout(state.rows, state.cols + 1);
+
+// Vista de la sala como matriz: número de silla (recorrido en serpiente) y quién está
+function renderMatrix() {
+  const { rows, cols } = state;
+  const bySeat = {};
+  for (const p of state.roster) bySeat[p.seat] = p;
+  const grid = Array.from({ length: rows }, () => new Array(cols));
+  for (let s = 0; s < rows * cols; s++) {
+    const k = Math.floor(s / cols), j = s % cols;
+    const ltr = k === rows - 1 || k % 2 === 0;
+    grid[k][ltr ? j : cols - 1 - j] = s + 1;
+  }
+  $('matrix').style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  $('matrix').replaceChildren(...grid.flat().map(n => {
+    const p = bySeat[n];
+    return el('div', { className: 'cell' + (p ? ' on' : ''), title: p ? `Silla ${n}: ${p.name}` : `Silla ${n} (libre)` },
+      el('b', { textContent: n }), p ? el('span', { textContent: p.name }) : null);
+  }));
+}
+['fJoin', 'fChat', 'fGift', 'fOther'].forEach(id => $(id).onchange = renderEvents);
+
+const RANDOM = ['Luna', 'Pepito', 'Valen', 'Sofi', 'Mateo', 'Camila', 'Juanes', 'Dani', 'Nico', 'Mafe', 'Santi', 'Isa', 'Leo', 'Gabi'];
+$('joinBtn').onclick = () => {
+  const name = $('joinName').value.trim() || pickName();
+  send({ type: 'testJoin', name });
+  $('joinName').value = '';
+};
+function pickName() { return RANDOM[Math.floor(Math.random() * RANDOM.length)] + Math.floor(Math.random() * 100); }
+$('joinName').onkeydown = e => { if (e.key === 'Enter') $('joinBtn').click(); };
+
+$('chatBtn').onclick = () => {
+  const name = $('chatName').value.trim(), text = $('chatText').value.trim();
+  if (!name || !text) return;
+  // si el nombre es de alguien que está en la sala, se usa su usuario real
+  const p = state.roster.find(r => r.name === name);
+  send({ type: 'testChat', id: p ? p.id : undefined, name, text });
+  $('chatText').value = '';
+};
+$('chatText').onkeydown = e => { if (e.key === 'Enter') $('chatBtn').click(); };
+
+// ---------- Simular regalos ----------
+// Mismos colores de aura que el overlay (según diamonds × cantidad)
+const AURA_TIERS = [
+  { min: 5000, color: '#ffd84a', label: '5000+' }, { min: 1000, color: '#ff9f2e', label: '1000+' },
+  { min: 500, color: '#ff5fb7', label: '500+' },   { min: 100, color: '#b46bff', label: '100+' },
+  { min: 10, color: '#59f08b', label: '10+' },     { min: 0, color: '#4fd8ff', label: '1-9' },
+];
+const auraColor = v => AURA_TIERS.find(t => v >= t.min).color;
+const GIFTS = [
+  { name: 'Rosa', emoji: '🌹', diamonds: 1 },      { name: 'TikTok', emoji: '🎵', diamonds: 1 },
+  { name: 'Helado', emoji: '🍦', diamonds: 1 },    { name: 'Corazón', emoji: '💖', diamonds: 5 },
+  { name: 'Perfume', emoji: '💐', diamonds: 20 },  { name: 'Donut', emoji: '🍩', diamonds: 30 },
+  { name: 'Gorra', emoji: '🧢', diamonds: 99 },    { name: 'Corona', emoji: '👑', diamonds: 199 },
+  { name: 'Diamante', emoji: '💎', diamonds: 500 },{ name: 'Galaxia', emoji: '🌌', diamonds: 1000 },
+  { name: 'Ballena', emoji: '🐳', diamonds: 2150 },{ name: 'León', emoji: '🦁', diamonds: 29999 },
+];
+$('giftGrid').replaceChildren(...GIFTS.map(g => {
+  const b = el('button', { className: 'gift', title: `${g.name} · ${g.diamonds} diamantes` },
+    el('span', { className: 'em', textContent: g.emoji }),
+    el('span', { className: 'gn', textContent: g.name }),
+    el('span', { className: 'gd', textContent: g.diamonds + ' 💎' }));
+  const bar = el('span', { className: 'bar' }); bar.style.background = auraColor(g.diamonds); b.append(bar);
+  b.onclick = () => sendGift(g);
+  return b;
+}));
+$('legend').replaceChildren('Aura (💎 totales):', ...AURA_TIERS.slice().reverse().map(t => {
+  const s = el('span', { textContent: t.label }); s.style.setProperty('--c', t.color); return s;
+}));
+
+function sendGift(g) {
+  const count = Math.max(1, Math.min(999, Number($('giftCount').value) || 1));
+  let name = $('giftName').value.trim(), p;
+  if (name) p = state.roster.find(r => r.name === name);
+  else {
+    if (!state.roster.length) { name = pickName(); }
+    else { p = state.roster[Math.floor(Math.random() * state.roster.length)]; name = p.name; }
+  }
+  send({ type: 'testGift', id: p ? p.id : undefined, name, gift: { ...g, count } });
+}
+
+// ---------- Editor de apariencia ----------
+let editing = null;   // id del usuario que se está editando
+const PARTS = [['skin', 'Piel'], ['hair', 'Pelo'], ['shirt', 'Camisa'], ['pants', 'Pantalón']];
+const STYLES = ['Corto', 'Patillas', 'Largo', 'Copete'];
+$('editorClose').onclick = () => { editing = null; renderEditor(); };
+$('editorRandom').onclick = () => {
+  const p = state.roster.find(r => r.id === editing);
+  if (p) send({ type: 'randomLook', id: p.id, name: p.name });
+};
+
+function renderEditor() {
+  const p = editing && state.roster.find(r => r.id === editing);
+  $('editorBox').hidden = !p;
+  if (!p || !state.palettes) return;
+  $('editorTitle').textContent = 'Apariencia · ' + p.name;
+  const look = p.look || {};
+  const setPart = (k, v) => send({ type: 'setLook', id: p.id, name: p.name,
+    look: { skin: state.palettes.skin[0], hair: state.palettes.hair[0], shirt: state.palettes.shirt[0],
+            pants: state.palettes.pants[0], style: 0, ...look, [k]: v } });
+  const rows = PARTS.map(([k, label]) => el('div', { className: 'sw-row' },
+    el('span', { className: 'lbl', textContent: label }),
+    ...state.palettes[k].map(c => {
+      const b = el('button', { className: 'sw' + (look[k] === c ? ' sel' : ''), title: c, onclick: () => setPart(k, c) });
+      b.style.background = c; return b;
+    })));
+  rows.push(el('div', { className: 'sw-row' }, el('span', { className: 'lbl', textContent: 'Peinado' }),
+    ...STYLES.map((s, i) => btn(s, () => setPart('style', i), 'st' + (look.style === i ? ' sel' : '')))));
+  $('editorOpts').replaceChildren(...rows);
+  drawPreview(look);
+}
+
+// Mismo sprite que en la sala (de frente, de pie) — ver sprite.js
+function drawPreview(L) {
+  const c = $('preview'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (L && L.skin) drawFrontSprite(g, L, 36, 98, 4);
+}
+
+// ---------- Puntos ----------
+const fmt = n => Number(n || 0).toLocaleString('es');
+function renderTop() {
+  const top = state.top || [];
+  $('scoredCount').textContent = state.scored ? `${state.scored} con puntos` : '';
+  $('topList').replaceChildren(...(top.length ? top.map((u, i) => el('div', { className: 'item' },
+    el('span', { className: 'seat', textContent: (i + 1) + '.' }),
+    el('span', { className: 'name', textContent: u.name, title: u.id }),
+    el('span', { className: 'muted', textContent: `💬${fmt(u.comments)} ❤️${fmt(u.likes)} 🎁${fmt(u.diamonds)}💎` }),
+    el('b', { textContent: fmt(u.points), style: 'min-width:60px;text-align:right;color:#ffe08a' }),
+  )) : [el('div', { className: 'empty', textContent: 'Nadie tiene puntos todavía' })]));
+}
+$('resetScores').onclick = () => { if (confirm('¿Reiniciar los puntos de todos? El top quedará vacío.')) send({ type: 'resetScores' }); };
+
+$('likeBtn').onclick = () => {
+  const name = $('likeName').value.trim();
+  const count = Math.max(1, Math.min(9999, Number($('likeCount').value) || 1));
+  let p = name && state.roster.find(r => r.name === name);
+  if (!name) p = state.roster[Math.floor(Math.random() * state.roster.length)];
+  if (!name && !p) return;
+  send({ type: 'testLike', id: p ? p.id : undefined, name: p ? p.name : name, count });
+};
+
+connect();
+</script>
+</body>
+</html>

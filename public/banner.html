@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Banner · Sala del Live</title>
+<style>
+  /* Banner CUADRADO: diseñado a 900 × 900 y escalado/centrado en la ventana */
+  :root { --wall:#3b2f4a; --ink:#14111c; --text:#f3eefb; --muted:#b9a9d1;
+          --pink:#ff4f9a; --yellow:#ffe08a; --green:#7dff9a; }
+  html { overflow:hidden; background: var(--ink); }
+  body { margin:0; }   /* sin overflow:hidden aquí: recortaría el banner al escalarlo */
+  #stage { width:900px; height:900px; transform-origin: 0 0; position:relative;
+           font-family: 'Trebuchet MS', system-ui, sans-serif; color: var(--text); }
+  .frame { position:absolute; inset:12px; border-radius:30px; background:
+           linear-gradient(180deg, #43365a 0%, var(--wall) 55%, #33283f 100%);
+           border:4px solid #1d1626; box-shadow: inset 0 0 0 3px #5a4a73, 0 8px 0 #0c0a10;
+           display:grid; grid-template-rows: auto auto 1fr; gap:18px; padding:22px 24px; box-sizing:border-box; }
+  .card { background: rgba(20,14,30,.55); border:3px solid #241c30; border-radius:22px; padding:18px 22px; position:relative; overflow:hidden; }
+  .title { font: 700 20px/1 monospace; letter-spacing:.14em; text-transform:uppercase; color: var(--pink);
+           text-shadow: 0 0 10px rgba(255,79,154,.6); margin-bottom:14px; }
+
+  .logo { font: 800 56px/1 monospace; color: var(--pink); letter-spacing:.05em; text-align:center; margin-top:4px;
+          text-shadow: 0 0 18px rgba(255,79,154,.75), 0 0 2px #fff; }
+
+  /* ---- Cómo funciona ---- */
+  .rules { display:grid; grid-template-columns: 1fr 1fr; gap:10px 20px; }
+  .rule { display:flex; align-items:center; gap:14px; font-size:27px; line-height:1.2; }
+  .rule .ic { font-size:38px; flex:none; }
+  .kw { background: var(--pink); color:#fff; font: 800 27px/1 monospace; padding:5px 12px 6px; border-radius:10px;
+        box-shadow: 0 4px 0 #a3245e; display:inline-block; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.08); } }
+  .pts { display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin-top:18px; }
+  .chip { background:#1a1324; border:3px solid #2f2540; border-radius:16px; padding:8px 6px; text-align:center;
+          display:flex; align-items:center; justify-content:center; gap:10px; }
+  .chip .e { font-size:34px; }
+  .chip .v { font: 800 30px/1 monospace; color: var(--yellow); }
+  .chip .l { font-size:15px; color: var(--muted); text-align:left; line-height:1.1; }
+
+  /* ---- Parte de abajo: último en llegar + top ---- */
+  .bottom { display:grid; grid-template-columns: 270px 1fr; gap:18px; min-height:0; }
+  .last { display:flex; flex-direction:column; align-items:center; text-align:center; }
+  .last canvas { image-rendering: pixelated; margin-top:16px; animation: bob 1.2s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-6px); } }
+  .last .who { font: 800 32px/1.15 'Trebuchet MS', sans-serif; max-width:230px; overflow:hidden; text-overflow:ellipsis;
+               white-space:nowrap; margin-top:14px; }
+  .last .hi { color: var(--green); font: 700 20px/1 monospace; margin-top:10px; letter-spacing:.06em; }
+  .last.pop canvas { animation: pop .6s ease-out, bob 1.2s ease-in-out .6s infinite; }
+  @keyframes pop { 0% { transform: scale(.3) translateY(40px); opacity:0; } 70% { transform: scale(1.12); opacity:1; } 100% { transform: scale(1); } }
+  .glow { position:absolute; left:50%; top:43%; width:240px; height:240px; translate:-50% -50%; border-radius:50%;
+          background: radial-gradient(circle, rgba(255,224,138,.35), transparent 65%); }
+  .empty { color: var(--muted); font-size:22px; margin-top:50px; line-height:1.3; }
+
+  .row { display:grid; grid-template-columns: 44px 48px 1fr auto; align-items:center; gap:12px; height:76px;
+         border-bottom:2px solid rgba(255,255,255,.06); }
+  .row:last-child { border-bottom:0; }
+  .rank { font: 800 28px/1 monospace; text-align:center; color: var(--muted); }
+  .row:nth-child(-n+3) .rank { font-size:36px; }
+  .row canvas { image-rendering: pixelated; }
+  .row .nm { min-width:0; }
+  .row .nm b { display:block; font-size:27px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .nm small { font-size:17px; color: var(--muted); white-space:nowrap; }
+  .row .p { font: 800 32px/1 monospace; color: var(--yellow); text-align:right; }
+  .row .p span { display:block; font-size:13px; color: var(--muted); letter-spacing:.1em; margin-top:2px; }
+  .row.up { animation: flash 1.2s ease-out; }
+  @keyframes flash { 0% { background: rgba(255,224,138,.35); } 100% { background: transparent; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="frame">
+    <div class="logo">SALA DEL LIVE</div>
+
+    <!-- Cómo funciona -->
+    <div class="card">
+      <div class="title">¿Cómo funciona?</div>
+      <div class="rules">
+        <div class="rule"><span class="ic">🪑</span><span>Entra al live y toma asiento en la sala</span></div>
+        <div class="rule"><span class="ic">✨</span><span>Comenta <span class="kw">cambio</span> para cambiar tu aspecto</span></div>
+      </div>
+      <div class="pts" id="pts"></div>
+    </div>
+
+    <div class="bottom">
+      <!-- Último en llegar -->
+      <div class="card last" id="lastBox">
+        <div class="title">Último en llegar</div>
+        <div class="glow"></div>
+        <div id="last"></div>
+      </div>
+
+      <!-- Top -->
+      <div class="card">
+        <div class="title">🏆 Top de la sala</div>
+        <div id="top"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/sprite.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = n => Number(n || 0).toLocaleString('es');
+const MEDALS = ['🥇', '🥈', '🥉', '4', '5', '6', '7', '8', '9', '10'];
+const SIZE = 900;
+let lastId = null, prevPoints = {};
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag); Object.assign(e, props);
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function sprite(look, S, w, h) {
+  const c = el('canvas', { width: w, height: h });
+  drawFrontSprite(c.getContext('2d'), look, w / 2, h - S, S);
+  return c;
+}
+
+// Escalar el banner cuadrado para que quepa en la ventana y centrarlo
+function fit() {
+  const s = Math.min(innerWidth, innerHeight) / SIZE;
+  const x = (innerWidth - SIZE * s) / 2, y = (innerHeight - SIZE * s) / 2;
+  $('stage').style.transform = `translate(${x}px, ${y}px) scale(${s})`;
+}
+addEventListener('resize', fit); fit();
+
+function chip(emoji, value, label) {
+  return el('div', { className: 'chip' }, el('span', { className: 'e', textContent: emoji }),
+    el('span', { className: 'v', textContent: value }), el('span', { className: 'l', innerText: label }));
+}
+
+function render(d) {
+  const P = d.points || { comment: 1, like: 1, perDiamond: 10 };
+  $('pts').replaceChildren(
+    chip('💬', '+' + P.comment, 'por\ncomentario'),
+    chip('❤️', '+' + P.like, 'por\ncorazón'),
+    chip('🎁', '+' + P.perDiamond, 'por cada 💎\nde regalo'));
+
+  // último en llegar
+  const L = d.last;
+  if (!L) $('last').replaceChildren(el('div', { className: 'empty', textContent: '¡Entra y sé el primero!' }));
+  else {
+    $('last').replaceChildren(sprite(L.look, 8, 150, 210),
+      el('div', { className: 'who', textContent: L.name }),
+      el('div', { className: 'hi', textContent: '¡BIENVENID@!' }));
+    if (L.id !== lastId && lastId !== null) {
+      const box = $('lastBox'); box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop');
+    }
+    lastId = L.id;
+  }
+
+  // top
+  const top = d.top || [];
+  if (!top.length) $('top').replaceChildren(el('div', { className: 'empty', textContent: 'Comenta, da corazones o regalos para aparecer aquí' }));
+  else $('top').replaceChildren(...top.map((u, i) => {
+    const parts = [];
+    if (u.comments) parts.push('💬 ' + fmt(u.comments));
+    if (u.likes) parts.push('❤️ ' + fmt(u.likes));
+    if (u.diamonds) parts.push('🎁 ' + fmt(u.diamonds) + '💎');
+    const row = el('div', { className: 'row' },
+      el('div', { className: 'rank', textContent: MEDALS[i] }),
+      sprite(u.look, 3, 48, 76),
+      el('div', { className: 'nm' }, el('b', { textContent: u.name }), el('small', { textContent: parts.join('   ') })),
+      el('div', { className: 'p' }, fmt(u.points), el('span', { textContent: 'PUNTOS' })));
+    if (prevPoints[u.id] !== undefined && u.points > prevPoints[u.id]) row.classList.add('up');
+    return row;
+  }));
+  prevPoints = Object.fromEntries(top.map(u => [u.id, u.points]));
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', role: 'banner' }));
+  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'banner') render(m); };
+}
+render({});
+connect();
+</script>
+</body>
+</html>

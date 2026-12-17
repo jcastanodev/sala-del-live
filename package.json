@@ -1,0 +1,29 @@
+{
+  "name": "sala-del-live",
+  "version": "1.0.0",
+  "description": "Overlay interactivo para TikTok LIVE: los espectadores se sientan en una sala virtual pixel-art, con comentarios, regalos, puntos y panel de control.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "tiktok",
+    "tiktok-live",
+    "overlay",
+    "streaming",
+    "obs",
+    "pixel-art"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jcastanodev/sala-del-live.git"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "^2.6.0",
+    "ws": "^8.23.3"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules/
+
+# Datos que genera el servidor al usarse (usuarios, puntos, sala)
+config.json
+room.json
+looks.json
+scores.json
+
+# Configuración local del editor
+.claude/

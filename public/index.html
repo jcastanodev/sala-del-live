@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Sala del Live</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14111c; overflow: hidden; }
+  canvas { display: block; margin: 0 auto; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// =====================================================================
+//  Sala del Live: cada espectador que entra camina hasta una silla.
+//  Teclas de prueba: T = entra alguien, 5 = entran 5, C = comentario, G = regalo, R = reiniciar.
+//  URL ?demo=1 = entra alguien cada 1,5 s automáticamente.
+// =====================================================================
+// La sala es una matriz de FILAS × COLUMNAS (se cambia desde el panel).
+// La escena es CUADRADA (V × V) para verse grande en un live vertical:
+// el ancho W depende de las columnas; si la sala queda más ancha que alta se estira
+// el piso hasta ser cuadrada, y si queda más alta se centra con márgenes a los lados.
+const S = 3;                      // tamaño de cada "pixel" del sprite
+const MIN_ROW_GAP = 107, MAX_ROW_GAP = 135, BASE_FIRST_ROW_Y = 244;
+const COL_GAP = 120;                         // distancia entre sillas de una fila
+const LEFT_AISLE = 60;                       // pasillo izquierdo (entrada)
+const AISLE_TO_SEAT = 100;                   // del pasillo a la primera/última silla
+const CORR = 50;                             // pasillo detrás de cada fila
+const DOOR_IN = { x: LEFT_AISLE, y: 92 };    // puerta de entrada (fondo, izquierda)
+
+// Estos cambian según el número de filas
+let ROWS, COLS, W, RIGHT_AISLE, COL_X = [], SEATS, ROW_GAP = MIN_ROW_GAP, H, V, OFF_X, FIRST_ROW_Y, EXIT_Y, seatPos = [];
+
+// ---------- Sillas ----------
+// Silla 1 = fila de atrás, a la izquierda (junto a la entrada).
+// El recorrido va en "serpiente": fila de atrás de izquierda a derecha,
+// la siguiente de derecha a izquierda, etc. La fila de adelante siempre va
+// de izquierda a derecha para terminar junto a la salida.
+const rowY = k => FIRST_ROW_Y + k * ROW_GAP;     // k = 0 es la fila de atrás
+const corrY = k => rowY(k) - CORR;
+
+function buildLayout(rows, cols) {
+  ROWS = rows; COLS = cols; SEATS = rows * cols;
+  W = 2 * (LEFT_AISLE + AISLE_TO_SEAT) + (cols - 1) * COL_GAP;   // ancho de la sala
+  RIGHT_AISLE = W - LEFT_AISLE;
+  COL_X = Array.from({ length: cols }, (_, j) => LEFT_AISLE + AISLE_TO_SEAT + j * COL_GAP);
+  // con pocas filas se separan más (hasta MAX_ROW_GAP) para aprovechar el cuadrado
+  ROW_GAP = rows > 1 ? Math.max(MIN_ROW_GAP, Math.min(MAX_ROW_GAP, (W - BASE_FIRST_ROW_Y - 75) / (rows - 1))) : MIN_ROW_GAP;
+  const natural = BASE_FIRST_ROW_Y + (rows - 1) * ROW_GAP + 75;   // alto justo para las filas
+  H = Math.max(W, natural);                                       // al menos cuadrada
+  FIRST_ROW_Y = BASE_FIRST_ROW_Y + Math.round((H - natural) / 2); // filas centradas en el piso
+  V = Math.max(W, H);                                             // lado del cuadrado
+  OFF_X = (V - W) / 2;
+  EXIT_Y = H - 28;
+  seatPos = [];
+  for (let s = 0; s < SEATS; s++) {
+    const k = Math.floor(s / COLS), j = s % COLS;
+    const leftToRight = k === rows - 1 || k % 2 === 0;
+    seatPos.push({ x: COL_X[leftToRight ? j : COLS - 1 - j], y: rowY(k), row: k });
+  }
+}
+buildLayout(3, 3);
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  const scale = Math.min(innerWidth / V, innerHeight / V);
+  const dpr = devicePixelRatio || 1;
+  canvas.style.width = V * scale + 'px';
+  canvas.style.height = V * scale + 'px';
+  canvas.style.marginTop = (innerHeight - V * scale) / 2 + 'px';
+  canvas.width = Math.round(V * scale * dpr);
+  canvas.height = Math.round(V * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- Personajes ----------
+const SKIN = ['#f6d3b3', '#e8b48f', '#c98d62', '#9a6440', '#6e4428'];
+const HAIR = ['#2b1d14', '#5a3a1f', '#c8913c', '#e8d27a', '#b1372a', '#1d1d2b', '#7b4fb8', '#3fa7a0', '#e6e6e6'];
+const SHIRT = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#9b59b6', '#e67e22', '#1abc9c', '#ff6fa8', '#ecf0f1', '#34495e'];
+const PANTS = ['#2c3e50', '#34495e', '#4a3b2a', '#22313f', '#5d6d7e', '#6b2d2d'];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+
+let nextEntry = 0;                     // momento en que puede entrar el siguiente
+let people = [];                       // todos los personajes en escena
+let seats = new Array(SEATS).fill(null);   // seats[i] = quién está en la silla i (o null)
+const seated = () => seats.filter(Boolean);
+
+function makePerson(id, name, look) {
+  return {
+    id, name: name.length > 12 ? name.slice(0, 11) + '…' : name, fullName: name,
+    x: DOOR_IN.x, y: DOOR_IN.y, path: [], seat: -1, leaving: false,
+    sitting: false, dir: 'down', t: Math.random() * 10, born: performance.now(),
+    speed: 105 + Math.random() * 30,
+    // la apariencia la decide el servidor (se recuerda por usuario); si no llega, una al azar
+    look: look ? { ...look } : { skin: pick(SKIN), hair: pick(HAIR), shirt: pick(SHIRT), pants: pick(PANTS),
+            style: Math.floor(Math.random() * 4) },
+  };
+}
+
+function nearestRow(y) {
+  let best = 0, d = 1e9;
+  for (let r = 0; r < ROWS; r++) {
+    const dd = Math.min(Math.abs(y - corrY(r)), Math.abs(y - rowY(r)));
+    if (dd < d) { d = dd; best = r; }
+  }
+  return best;
+}
+const inAisle = x => Math.abs(x - LEFT_AISLE) < 3 || Math.abs(x - RIGHT_AISLE) < 3;
+
+// Calcula el camino (por pasillos) desde donde está hasta su silla
+function routeToSeat(p, s) {
+  const t = seatPos[s], ct = corrY(t.row), pts = [];
+  let aisle;
+  if (inAisle(p.x)) {
+    aisle = Math.abs(p.x - LEFT_AISLE) < 3 ? LEFT_AISLE : RIGHT_AISLE;
+  } else {
+    const r = nearestRow(p.y);
+    pts.push({ x: p.x, y: corrY(r) });
+    if (r === t.row) { pts.push({ x: t.x, y: ct }, { x: t.x, y: t.y }); return pts; }
+    aisle = Math.abs(p.x - LEFT_AISLE) + Math.abs(t.x - LEFT_AISLE) <=
+            Math.abs(p.x - RIGHT_AISLE) + Math.abs(t.x - RIGHT_AISLE) ? LEFT_AISLE : RIGHT_AISLE;
+    pts.push({ x: aisle, y: corrY(r) });
+  }
+  pts.push({ x: aisle, y: ct }, { x: t.x, y: ct }, { x: t.x, y: t.y });
+  return pts;
+}
+
+function routeToExit(p) {
+  const pts = [];
+  if (Math.abs(p.x - RIGHT_AISLE) >= 3) {
+    const r = nearestRow(p.y);
+    pts.push({ x: p.x, y: corrY(r) }, { x: RIGHT_AISLE, y: corrY(r) });
+  }
+  pts.push({ x: RIGHT_AISLE, y: EXIT_Y }, { x: W + 40, y: EXIT_Y });
+  return pts;
+}
+
+function assignSeat(p, s) {
+  const t = seatPos[s];
+  const end = p.path.length ? p.path[p.path.length - 1] : p;
+  if (p.seat === s && end.x === t.x && end.y === t.y) return;   // ya va (o está) ahí
+  p.seat = s; p.sitting = false;
+  if (p.wait > 0) p.path = [{ x: LEFT_AISLE, y: DOOR_IN.y + 30 }, ...routeToSeat({ x: LEFT_AISLE, y: DOOR_IN.y + 30 }, s)];
+  else p.path = routeToSeat(p, s);
+}
+
+function sendAway(p) {
+  if (p.wait > 0) { people = people.filter(q => q !== p); return; }   // ni alcanzó a entrar
+  p.leaving = true; p.sitting = false; p.seat = -1; p.path = routeToExit(p);
+}
+
+// ---------- Lógica de la sala ----------
+// El nuevo se sienta en la silla 1 y empuja a los demás una silla hacia
+// adelante (hasta el primer hueco). Si no hay huecos, el de la última silla se va.
+function join(id, name, look) {
+  if (seats.some(p => p && p.id === id)) return null;   // ya está sentado
+  const p = makePerson(id, name || id, look);
+  people.push(p);
+  let gap = seats.indexOf(null);
+  if (gap < 0) { gap = SEATS - 1; sendAway(seats[gap]); }
+  for (let i = gap; i > 0; i--) { seats[i] = seats[i - 1]; assignSeat(seats[i], i); }
+  seats[0] = p;
+  // si entran varios a la vez, salen por la puerta uno detrás de otro
+  const now = performance.now() / 1000;
+  nextEntry = Math.max(nextEntry, now);
+  p.wait = nextEntry - now; nextEntry += 0.6;
+  assignSeat(p, 0);
+  banner = { text: '¡Bienvenid@ ' + p.name + '!', t: 0 };
+  rosterChanged();
+  return p;
+}
+
+// Sacar a alguien (desde el panel): se levanta y se va, su silla queda libre
+function kick(id) {
+  const i = seats.findIndex(p => p && p.id === id);
+  if (i < 0) return;
+  sendAway(seats[i]); seats[i] = null;
+  rosterChanged();
+}
+
+// Cambiar filas y columnas en vivo
+function setLayout(rows, cols) {
+  if (rows === ROWS && cols === COLS) return;
+  const list = seated();                       // en orden: del más nuevo al más antiguo
+  buildLayout(rows, cols); resize();
+  seats = new Array(SEATS).fill(null);
+  list.slice(SEATS).forEach(sendAway);         // no caben: se van los más antiguos
+  list.slice(0, SEATS).forEach((p, i) => { seats[i] = p; assignSeat(p, i); });
+  rosterChanged();
+}
+
+// Recupera la sala guardada (al actualizar la página): todos aparecen ya sentados.
+// Si esta página ya tiene gente (p. ej. se reinició el servidor), se conserva la de aquí.
+function restore(list) {
+  if (seated().length) return;
+  for (const r of list) {
+    const i = (r.seat | 0) - 1;
+    if (i < 0 || i >= SEATS || seats[i] || !r.id) continue;
+    const p = makePerson(String(r.id), String(r.name || r.id), r.look);
+    const t = seatPos[i];
+    Object.assign(p, { x: t.x, y: t.y, seat: i, sitting: true, born: -1e9 });
+    if (Array.isArray(r.gifts) && r.gifts.length) { p.gifts = r.gifts.slice(-MAX_GIFT_ICONS); p.giftT = 99; }
+    seats[i] = p; people.push(p);
+  }
+}
+
+// Cambia la apariencia (si es distinta) con un destello
+function applyLook(p, look) {
+  if (!look) return;
+  const k = ['skin', 'hair', 'shirt', 'pants', 'style'];
+  if (k.every(x => p.look[x] === look[x])) return;
+  p.look = { ...look };
+  if (!(p.wait > 0)) p.born = performance.now();   // reutiliza el brillo de aparición
+  rosterChanged();
+}
+
+// Comentario: burbuja debajo del personaje (si no está sentado, entra)
+function chat(id, name, text, look) {
+  let p = seats.find(q => q && q.id === id);
+  if (!p) p = join(id, name, look);
+  if (!p) return;
+  applyLook(p, look);
+  p.bubble = { text: String(text), t: 0, life: Math.min(14, 4 + text.length * 0.08) };
+}
+
+
+// ---------- Regalos ----------
+// Color del aura según el valor del último regalo (en diamantes, por unidad × cantidad)
+const AURA_TIERS = [
+  { min: 5000, color: '#ffd84a' },   // dorado
+  { min: 1000, color: '#ff9f2e' },   // naranja
+  { min: 500,  color: '#ff5fb7' },   // rosa
+  { min: 100,  color: '#b46bff' },   // morado
+  { min: 10,   color: '#59f08b' },   // verde
+  { min: 0,    color: '#4fd8ff' },   // celeste
+];
+const auraColor = value => AURA_TIERS.find(t => value >= t.min).color;
+const MAX_GIFT_ICONS = 7;           // último regalo + 6 anteriores en órbita
+
+const giftImages = {};              // url -> Image (se cargan una vez)
+function giftImage(url) {
+  if (!url) return null;
+  if (!giftImages[url]) { const img = new Image(); img.src = url; giftImages[url] = img; }
+  const img = giftImages[url];
+  return img.complete && img.naturalWidth ? img : null;
+}
+
+// Regalo: aura + icono. Si no está sentado, entra.
+function gift(id, name, g, look) {
+  let p = seats.find(q => q && q.id === id);
+  if (!p) p = join(id, name, look);
+  if (!p) return;
+  applyLook(p, look);
+  const count = g.count || 1;
+  p.gifts = p.gifts || [];
+  p.gifts.push({ name: g.name, emoji: g.emoji || '🎁', image: g.image || '', count,
+                 color: auraColor((g.diamonds || 1) * count) });
+  if (p.gifts.length > MAX_GIFT_ICONS) p.gifts.shift();
+  p.giftT = 0;                      // tiempo desde el último regalo (para el destello)
+  if (g.image) giftImage(g.image);
+  rosterChanged();   // para que se guarde (y se recupere al actualizar)
+}
+
+function update(dt) {
+  for (const p of people) {
+    if (p.wait > 0) { p.wait -= dt; p.born = performance.now(); continue; }
+    p.t += dt;
+    if (p.bubble && (p.bubble.t += dt) > p.bubble.life) p.bubble = null;
+    if (p.gifts) p.giftT += dt;
+    let move = p.speed * dt;
+    while (move > 0 && p.path.length) {
+      const wp = p.path[0], dx = wp.x - p.x, dy = wp.y - p.y, d = Math.hypot(dx, dy);
+      if (d > 0.01) p.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+      if (d <= move) { p.x = wp.x; p.y = wp.y; move -= d; p.path.shift(); }
+      else { p.x += dx / d * move; p.y += dy / d * move; move = 0; }
+    }
+    if (!p.path.length && !p.leaving && p.seat >= 0) { p.sitting = true; p.dir = 'down'; }
+  }
+  people = people.filter(p => !(p.leaving && p.path.length === 0));
+  if (banner) { banner.t += dt; if (banner.t > 3) banner = null; }
+}
+
+// ---------- Dibujo ----------
+function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
+
+function drawRoom() {
+  // pared del fondo
+  px(0, 0, W, 112, '#3b2f4a');
+  for (let x = 0; x < W; x += 48) px(x, 0, 2, 112, '#35294300');
+  px(0, 100, W, 12, '#2a2135');
+  // ventanas
+  const ww = 76;                                     // ancho de cada ventana
+  for (const wx of W >= 540 ? [W / 2 - 172, W / 2 + 96] : []) {   // sala angosta: sin ventanas
+    px(wx, 18, ww, 64, '#22192d'); px(wx + 4, 22, ww - 8, 56, '#7fb3e6');
+    px(wx + 4, 22, ww - 8, 20, '#a9d0f5'); px(wx + ww / 2 - 2, 22, 4, 56, '#22192d');
+    px(wx + 4, 48, ww - 8, 4, '#22192d');
+  }
+  // letrero
+  ctx.fillStyle = '#ff4f9a'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+  ctx.shadowColor = '#ff4f9a'; ctx.shadowBlur = 12;
+  ctx.fillText('SALA DEL LIVE', W / 2, 58); ctx.shadowBlur = 0;
+  // piso de madera
+  for (let y = 112; y < H; y += 24) {
+    px(0, y, W, 24, (y / 24) % 2 ? '#8a5a3b' : '#93623f');
+    for (let x = ((y / 24) % 3) * 60; x < W; x += 180) px(x, y, 2, 24, '#6e452c');
+  }
+  // alfombra central
+  const cTop = FIRST_ROW_Y - 84, cBot = rowY(ROWS - 1) + 35, cL = COL_X[0] - 55, cW = COL_X[COLS - 1] - COL_X[0] + 110;
+  px(cL, cTop, cW, cBot - cTop, '#5b2e4f'); px(cL + 8, cTop + 8, cW - 16, cBot - cTop - 16, '#7a3b68');
+  px(cL + 16, cTop + 16, cW - 32, cBot - cTop - 32, '#6a3359');
+  // pasillos marcados
+  px(LEFT_AISLE - 22, 112, 44, H - 112, 'rgba(0,0,0,0.08)');
+  px(RIGHT_AISLE - 22, 112, 44, H - 112, 'rgba(0,0,0,0.08)');
+  // puerta de entrada (pared del fondo)
+  px(DOOR_IN.x - 30, 30, 60, 82, '#22192d'); px(DOOR_IN.x - 26, 34, 52, 78, '#1a1222');
+  ctx.fillStyle = '#ffe08a'; ctx.font = 'bold 11px monospace';
+  ctx.fillText('ENTRADA', DOOR_IN.x, 26);
+  // salida (lado derecho, adelante)
+  px(W - 14, EXIT_Y - 50, 14, 64, '#1a1222'); px(W - 18, EXIT_Y - 54, 4, 72, '#22192d');
+  ctx.save(); ctx.translate(W - 26, EXIT_Y - 20); ctx.fillStyle = '#7dff9a';
+  ctx.fillText('SALIDA', 0, -42); ctx.restore();
+  // pared lateral izquierda (marco)
+  px(0, 112, 6, H, '#2a2135');
+}
+
+function drawChair(x, y) {
+  // respaldo (detrás del personaje), asiento y patas
+  px(x - 22, y - 70, 44, 36, '#3a2418'); px(x - 19, y - 67, 38, 30, '#c0392b');
+  px(x - 19, y - 67, 38, 6, '#d9534a');
+  px(x - 24, y - 34, 48, 12, '#3a2418'); px(x - 22, y - 32, 44, 8, '#e05a4c');
+  px(x - 22, y - 22, 5, 22, '#3a2418'); px(x + 17, y - 22, 5, 22, '#3a2418');
+}
+
+// Sprite pixel-art procedural. (x,y) = posición de los pies.
+function drawPerson(p) {
+  const L = p.look, walking = p.path.length > 0;
+  const f = walking ? Math.floor(p.t * 8) % 4 : 0;
+  const bob = walking && (f === 1 || f === 3) ? -1 : 0;
+  const sit = p.sitting;
+  const X = Math.round(p.x), Y = Math.round(p.y);
+  const P = (cx, cy, w, h, c) => px(X + cx * S, Y + cy * S, w * S, h * S, c);
+  const up = sit ? 6 : 0;                 // sentado: el cuerpo baja
+  const o = bob + up;                     // desplazamiento del torso
+  const side = p.dir === 'left' || p.dir === 'right';
+  const flip = p.dir === 'left' ? -1 : 1;
+
+  // aura de regalo (detrás del personaje)
+  if (p.gifts && p.gifts.length) drawAura(p, X, Y - (sit ? 30 : 36));
+
+  // sombra
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath(); ctx.ellipse(X, Y, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
+
+  // piernas
+  if (sit) {
+    P(-4, -6, 3, 4, L.pants); P(1, -6, 3, 4, L.pants);
+    P(-4, -2, 3, 2, '#222'); P(1, -2, 3, 2, '#222');
+  } else {
+    const l1 = f === 1 ? -1 : 0, l2 = f === 3 ? -1 : 0;
+    if (side) {
+      const a = f === 1 ? 2 : f === 3 ? -2 : 0;
+      P(-2 + a * flip, -7, 3, 5, L.pants); P(-2 - a * flip, -7, 3, 5, L.pants);
+      P(-2 + a * flip + (flip > 0 ? 1 : -1), -2, 3, 2, '#222'); P(-2 - a * flip, -2, 3, 2, '#222');
+    } else {
+      P(-3, -7 + l1, 3, 5, L.pants); P(1, -7 + l2, 3, 5, L.pants);
+      P(-3, -2 + l1, 3, 2, '#222'); P(1, -2 + l2, 3, 2, '#222');
+    }
+  }
+  // torso
+  P(-4, -14 + o, 8, 7, L.shirt);
+  P(-4, -8 + o, 8, 1, 'rgba(0,0,0,0.18)');
+  // brazos
+  const sw = walking ? (f === 1 ? 1 : f === 3 ? -1 : 0) : 0;
+  if (side) {
+    P(-1 + sw * flip, -13 + o, 2, 5, L.shirt); P(-1 + sw * flip, -8 + o, 2, 1, L.skin);
+  } else {
+    P(-6, -13 + o + sw, 2, 5, L.shirt); P(4, -13 + o - sw, 2, 5, L.shirt);
+    P(-6, -8 + o + sw, 2, 1, L.skin); P(4, -8 + o - sw, 2, 1, L.skin);
+  }
+  // cabeza
+  P(-4, -22 + o, 8, 8, L.skin);
+  // pelo según estilo y dirección
+  if (p.dir === 'up') {
+    P(-4, -23 + o, 8, 7, L.hair);
+    if (L.style === 2) P(-4, -16 + o, 8, 3, L.hair);
+  } else {
+    P(-4, -23 + o, 8, 3, L.hair);
+    if (L.style === 0) { P(-4, -20 + o, 1, 3, L.hair); P(3, -20 + o, 1, 3, L.hair); }
+    if (L.style === 1) { P(-5, -21 + o, 1, 6, L.hair); P(4, -21 + o, 1, 6, L.hair); }
+    if (L.style === 2) { P(-5, -21 + o, 1, 9, L.hair); P(4, -21 + o, 1, 9, L.hair); }
+    if (L.style === 3) { P(-2, -25 + o, 4, 2, L.hair); }
+    if (side) P(flip > 0 ? -4 : 2, -20 + o, 2, 4, L.hair);
+    // ojos
+    if (side) P(flip > 0 ? 2 : -3, -18 + o, 1, 2, '#1b1b1b');
+    else {
+      const blink = (p.t % 4) < 0.12;
+      P(-2, -18 + o, 1, blink ? 1 : 2, '#1b1b1b'); P(1, -18 + o, 1, blink ? 1 : 2, '#1b1b1b');
+      P(-3, -16 + o, 1, 1, 'rgba(255,120,120,0.5)'); P(2, -16 + o, 1, 1, 'rgba(255,120,120,0.5)');
+    }
+  }
+  // aparición: brillito al entrar
+  const age = (performance.now() - p.born) / 1000;
+  if (age < 0.6) {
+    ctx.fillStyle = `rgba(255,255,255,${0.6 - age})`;
+    ctx.beginPath(); ctx.arc(X, Y - 36, 30 + age * 40, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawLabel(p) {
+  const sit = p.sitting ? 18 : 0;
+  const y = Math.round(p.y) - 80 + sit;
+  ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+  const w = ctx.measureText(p.name).width + 10;
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(Math.round(p.x - w / 2), y - 13, w, 18);
+  ctx.fillStyle = '#fff'; ctx.fillText(p.name, Math.round(p.x), y);
+}
+
+// Burbuja de comentario debajo del personaje
+// Tamaños de letra, de mayor a menor: se usa el más grande en el que el
+// mensaje quepa completo. Si no cabe ni en el menor, se corta con "…".
+const BUBBLE_SIZES = [
+  { font: 13, lines: 2 },
+  { font: 12, lines: 2 },
+  { font: 11, lines: 3 },
+  { font: 10, lines: 4 },
+  { font: 9,  lines: 5 },
+];
+const BUBBLE_W = 104;      // ancho máximo del texto
+function wrapText(text, maxW, maxLines) {
+  const words = text.split(/\s+/), lines = [];
+  let cur = '';
+  for (let w of words) {
+    while (ctx.measureText(w).width > maxW) {          // palabra larguísima: cortarla
+      let k = w.length; while (k > 1 && ctx.measureText(w.slice(0, k)).width > maxW) k--;
+      if (cur) { lines.push(cur); cur = ''; }
+      lines.push(w.slice(0, k)); w = w.slice(k);
+    }
+    const t = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    let last = lines[maxLines - 1];
+    while (last.length && ctx.measureText(last + '…').width > maxW) last = last.slice(0, -1);
+    lines[maxLines - 1] = last + '…';
+  }
+  return lines;
+}
+
+// Elige el tamaño de letra (se calcula una vez por burbuja)
+function layoutBubble(text) {
+  for (const s of BUBBLE_SIZES) {
+    ctx.font = `bold ${s.font}px sans-serif`;
+    const lines = wrapText(text, BUBBLE_W, 99);
+    if (lines.length <= s.lines) return { font: s.font, lines };
+  }
+  const s = BUBBLE_SIZES[BUBBLE_SIZES.length - 1];
+  ctx.font = `bold ${s.font}px sans-serif`;
+  return { font: s.font, lines: wrapText(text, BUBBLE_W, s.lines) };
+}
+
+function drawBubble(p) {
+  const b = p.bubble;
+  if (!b) return;
+  const a = Math.min(1, b.t * 6, (b.life - b.t) * 2);
+  const pop = b.t < 0.15 ? 0.7 + b.t * 2 : 1;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, a);
+  if (!b.layout) b.layout = layoutBubble(b.text);
+  const { font, lines } = b.layout, lh = font + 1;
+  ctx.font = `bold ${font}px sans-serif`; ctx.textAlign = 'center';
+  const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 12;
+  const h = lines.length * lh + 7;
+  const x = Math.round(p.x), y = Math.round(p.y) + 12;
+  ctx.translate(x, y); ctx.scale(pop, pop);
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2a2135'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-6, 0); ctx.lineTo(0, -8); ctx.lineTo(6, 0);   // colita hacia arriba
+  ctx.roundRect(-w / 2, 0, w, h, 6);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.fillRect(-5, -1, 10, 3);       // tapa la unión de la colita
+  ctx.fillStyle = '#1b1424';
+  lines.forEach((l, i) => ctx.fillText(l, 0, 2 + font + i * lh));
+  ctx.restore();
+}
+
+// ---------- Dibujo de regalos ----------
+function drawAura(p, cx, cy) {
+  const color = p.gifts[p.gifts.length - 1].color;
+  const flash = Math.max(0, 1 - p.giftT / 2);             // destello al recibir un regalo
+  const pulse = 0.5 + 0.5 * Math.sin(p.t * 3);
+  const r = 44 + pulse * 4 + flash * 16;
+  ctx.save();
+  const g = ctx.createRadialGradient(cx, cy, 6, cx, cy, r);
+  g.addColorStop(0, hexA(color, 0.55 + flash * 0.35));
+  g.addColorStop(0.55, hexA(color, 0.25 + flash * 0.2));
+  g.addColorStop(1, hexA(color, 0));
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(cx, cy, r * 0.8, r, 0, 0, Math.PI * 2); ctx.fill();
+  // chispitas que suben
+  for (let i = 0; i < 6; i++) {
+    const ph = (p.t * 0.6 + i / 6) % 1;
+    const sx = cx + Math.sin(i * 2.4 + p.t) * 22;
+    const sy = cy + 30 - ph * 70;
+    ctx.fillStyle = hexA(color, (1 - ph) * 0.9);
+    ctx.fillRect(Math.round(sx), Math.round(sy), 3, 3);
+  }
+  ctx.restore();
+}
+
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function drawGiftIcon(gf, x, y, size) {
+  const img = giftImage(gf.image);
+  if (img) ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
+  else {
+    ctx.fillStyle = '#000';   // opaco: si no, el emoji hereda la transparencia
+    ctx.font = `${Math.round(size * 0.85)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(gf.emoji || '🎁', x, y + 1);
+    ctx.textBaseline = 'alphabetic';
+  }
+}
+
+// Iconos: el último regalo grande a un lado, los anteriores pequeños en órbita
+function drawGifts(p) {
+  if (!p.gifts || !p.gifts.length) return;
+  const X = Math.round(p.x), cy = Math.round(p.y) - (p.sitting ? 30 : 36);
+  const list = p.gifts, last = list[list.length - 1], prev = list.slice(0, -1);
+  ctx.save();
+  // anteriores, girando alrededor del personaje
+  prev.forEach((gf, i) => {
+    const ang = p.t * 0.9 + (i / prev.length) * Math.PI * 2;
+    const x = X + Math.cos(ang) * 34, y = cy + Math.sin(ang) * 16;
+    ctx.fillStyle = hexA(gf.color, 0.85);
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+    drawGiftIcon(gf, x, y, 13);
+  });
+  // último, grande, con un pequeño rebote al llegar
+  const pop = p.giftT < 0.4 ? 1 + Math.sin(p.giftT / 0.4 * Math.PI) * 0.5 : 1;
+  const bx = X + 38, by = cy - 2 + Math.sin(p.t * 2.5) * 2;   // a la altura del cuerpo (no tapa el nombre)
+  const R = 17 * pop;
+  ctx.fillStyle = '#1b1424';
+  ctx.beginPath(); ctx.arc(bx, by, R + 2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = last.color;
+  ctx.beginPath(); ctx.arc(bx, by, R, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = hexA('#ffffff', 0.35);
+  ctx.beginPath(); ctx.arc(bx, by, R - 3, 0, Math.PI * 2); ctx.fill();
+  drawGiftIcon(last, bx, by, 26 * pop);
+  if (last.count > 1) {
+    const t = 'x' + last.count;
+    ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+    const w = ctx.measureText(t).width + 8;
+    ctx.fillStyle = '#1b1424'; ctx.fillRect(bx + 4, by + 8, w, 14);
+    ctx.fillStyle = '#ffe08a'; ctx.fillText(t, bx + 4 + w / 2, by + 19);
+  }
+  ctx.restore();
+}
+
+let banner = null;
+function drawHud() {
+  ctx.textAlign = 'left'; ctx.font = 'bold 14px monospace';
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(10, H - 30, 150, 22);
+  ctx.fillStyle = '#fff'; ctx.fillText(`Sillas ${seated().length}/${SEATS}`, 18, H - 14);
+  ctx.fillStyle = wsOk ? '#2ecc71' : '#e67e22';
+  ctx.beginPath(); ctx.arc(148, H - 19, 5, 0, Math.PI * 2); ctx.fill();
+  if (banner) {
+    const a = Math.min(1, banner.t * 4, (3 - banner.t) * 2);
+    ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.font = 'bold 20px monospace';
+    const w = ctx.measureText(banner.text).width + 30;
+    ctx.fillStyle = 'rgba(20,10,30,0.8)'; ctx.fillRect(W / 2 - w / 2, 122, w, 32);
+    ctx.fillStyle = '#ffe08a'; ctx.fillText(banner.text, W / 2, 145);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function render() {
+  ctx.fillStyle = '#14111c'; ctx.fillRect(0, 0, V, V);
+  ctx.save();
+  ctx.translate(OFF_X, 0);
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();   // nada se dibuja fuera de la sala
+  drawRoom();
+  // ordenar sillas y personas por profundidad (y)
+  const items = seatPos.map(s => ({ y: s.y - 0.5, draw: () => drawChair(s.x, s.y) }))
+    .concat(people.filter(p => !(p.wait > 0)).map(p => ({ y: p.y, draw: () => drawPerson(p) })));
+  items.sort((a, b) => a.y - b.y).forEach(i => i.draw());
+  const visible = people.filter(p => !(p.wait > 0));
+  visible.forEach(drawLabel);
+  visible.forEach(drawGifts);
+  visible.filter(p => p.bubble).sort((a, b) => a.bubble.t - b.bubble.t).reverse().forEach(drawBubble);
+  drawHud();
+  ctx.restore();
+}
+
+let last = performance.now();
+function loop(now) {
+  update(Math.min(0.05, (now - last) / 1000)); last = now;
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- Conexión con el servidor ----------
+let wsOk = false, socket = null, rosterTimer = null;
+// Le cuenta al servidor (y al panel) quién está sentado en cada silla
+function sendRoster() {
+  if (!socket || socket.readyState !== 1) return;
+  socket.send(JSON.stringify({ type: 'roster', people: seats.map((p, i) => p && {
+    id: p.id, name: p.fullName, seat: i + 1, look: p.look,
+    gifts: (p.gifts || []).map(g => ({ name: g.name, emoji: g.emoji, image: g.image, count: g.count, color: g.color })),
+  }).filter(Boolean) }));
+}
+function rosterChanged() { clearTimeout(rosterTimer); rosterTimer = setTimeout(sendRoster, 200); }
+function connect() {
+  let ws;
+  try { ws = new WebSocket(`ws://${location.host || 'localhost:3000'}`); } catch { return setTimeout(connect, 3000); }
+  ws.onopen = () => { wsOk = true; socket = ws; ws.send(JSON.stringify({ type: 'hello', role: 'overlay' })); };
+  ws.onclose = () => { wsOk = false; socket = null; setTimeout(connect, 3000); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'restore') { restore(m.people || []); sendRoster(); }
+    if (m.type === 'join') join(m.id, m.name, m.look);
+    if (m.type === 'chat') chat(m.id, m.name, m.text, m.look);
+    if (m.type === 'gift') gift(m.id, m.name, m.gift, m.look);
+    if (m.type === 'look') { const p = seats.find(q => q && q.id === m.id); if (p) applyLook(p, m.look); }
+    if (m.type === 'kick') kick(m.id);
+    if (m.type === 'config') setLayout(m.rows, m.cols || 3);
+  };
+}
+connect();
+
+// ---------- Pruebas ----------
+const NAMES = ['Luna', 'Pepito', 'xX_Gamer_Xx', 'Valen', 'Sofi', 'Mateo', 'Camila', 'Juanes', 'Dani', 'Nico',
+  'LaReina', 'Santi', 'Mafe', 'Tomás', 'Isa', 'Andrés', 'Pau', 'Leo', 'Gabi', 'Sebas', 'Caro', 'Felipe'];
+let n = 0;
+const testJoin = () => { const nm = NAMES[n % NAMES.length] + (n >= NAMES.length ? n : ''); n++; join('local-' + nm, nm); };
+addEventListener('keydown', e => {
+  if (e.key === 't' || e.key === 'T') testJoin();
+  if (e.key === '5') for (let i = 0; i < 5; i++) setTimeout(testJoin, i * 400);
+  if (e.key === 'r' || e.key === 'R') { people = []; seats = new Array(SEATS).fill(null); rosterChanged(); }
+  if ((e.key === 'g' || e.key === 'G') && seated().length) { const p = pick(seated()); gift(p.id, p.name, pick(TEST_GIFTS)); }
+  if ((e.key === 'c' || e.key === 'C') && seated().length) { const p = pick(seated()); chat(p.id, p.name, pick(COMMENTS)); }
+});
+const TEST_GIFTS = [{ name: 'Rosa', emoji: '🌹', diamonds: 1 }, { name: 'Donut', emoji: '🍩', diamonds: 30 },
+  { name: 'Corona', emoji: '👑', diamonds: 199 }, { name: 'Galaxia', emoji: '🌌', diamonds: 1000 }, { name: 'León', emoji: '🦁', diamonds: 29999 }];
+const COMMENTS = ['hola!!', 'jajaja', 'buenas noches desde Colombia 🇨🇴', 'qué buen live', '❤️❤️❤️',
+  'saludos a todos los de la sala, aquí llegando tarde como siempre', 'primera vez por aquí', 'xd', 'vamos!!!'];
+if (new URLSearchParams(location.search).has('demo')) setInterval(testJoin, 1500);
+</script>
+</body>
+</html>
