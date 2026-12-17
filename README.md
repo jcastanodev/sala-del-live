@@ -23,8 +23,11 @@ y se controla en vivo desde un panel web.
   (o `!cambio`) recibe uno nuevo al azar. También se puede editar desde el panel.
 - **Puntos y top**: 💬 comentario +1 · ❤️ corazón (tap tap) +1 · 🎁 regalo +10 por cada diamante.
 - **La sala se conserva**: si actualizas la página o reinicias el servidor, todos vuelven a su silla.
-- TikTok no avisa cuándo alguien sale del live, así que nadie se va solo: salen al llenarse la sala
-  o cuando tú los sacas desde el panel.
+- **Ajustar a los espectadores** (opcional, desde el panel): TikTok no avisa quién sale del live, pero sí
+  cuántos espectadores hay. Con esta opción, si hay más personas sentadas que espectadores, sale (de una
+  en una) la que lleva más tiempo sin actividad: sin entrar, comentar, regalar ni dar corazones. Siempre
+  queda al menos una persona en la sala. Si está desactivada, solo salen al llenarse la sala o cuando
+  tú los sacas desde el panel.
 
 ## Requisitos
 
@@ -67,12 +70,13 @@ El puerto se cambia con la variable de entorno `PORT`.
 - **Sala (filas × columnas)**: controles − / + y una vista de la sala como matriz, con el número de cada silla
   (en el orden del recorrido) y quién está sentado. Si la sala se achica y no caben todos, se van los que
   llevan más tiempo. Para que se vea grande en el celular, que quede más o menos cuadrada (3×3, 4×4…).
+  Debajo está el interruptor **Ajustar a los espectadores** y el número de espectadores en vivo (👀).
 - **En la sala**: por persona, botones para comentar, regalar, cambiar el **aspecto** (piel, pelo, camisa,
   pantalón, peinado o aleatorio), **sacar** (se levanta y se va) o **bloquear**.
 - **Top de puntos**: los 10 primeros y **Reiniciar puntos** (por ejemplo, al empezar cada live).
 - **Bloqueados**: un bloqueado no vuelve a entrar ni suma puntos aunque comente. Se puede desbloquear.
 - **Eventos**: entradas, comentarios y regalos en tiempo real (últimos 100), con filtros.
-- **Herramientas de desarrollo**: añadir personas, comentar como un usuario, simular corazones y regalos.
+- **Herramientas de desarrollo**: añadir personas, comentar como un usuario, simular espectadores, corazones y regalos.
 
 ## Pruebas sin estar en vivo
 
@@ -96,7 +100,7 @@ Los valores principales están al inicio de cada archivo:
 
 | Archivo | Contenido |
 |---------|-----------|
-| `config.json` | Filas, columnas y usuarios bloqueados. |
+| `config.json` | Filas, columnas, usuarios bloqueados y si se ajusta a los espectadores. |
 | `room.json` | Quién está en cada silla (para recuperar la sala). |
 | `looks.json` | Apariencia de los últimos 100 usuarios. |
 | `scores.json` | Puntos (máx. 500 usuarios) y último en llegar. |

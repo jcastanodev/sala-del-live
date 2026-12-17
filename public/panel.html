@@ -32,6 +32,11 @@
   .stepper .n { font-size:24px; font-weight:700; min-width:30px; text-align:center; }
   .stepper button.big { width:34px; height:32px; font-size:18px; }
   .matrix-wrap { margin-top:12px; }
+  .autofit { display:flex; align-items:center; gap:10px; margin-top:12px; padding:10px; background:#15111e;
+             border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .autofit input { width:18px; height:18px; accent-color: var(--pink); }
+  .autofit .t { font-weight:700; }
+  .autofit .viewers { margin-left:auto; font-size:20px; font-weight:700; white-space:nowrap; }
   .matrix-lbl { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin:0 2px 4px; }
   .matrix { display:grid; gap:4px; }
   .cell { aspect-ratio: 1; max-height:44px; border-radius:6px; background:#2a2338; border:1px solid var(--line);
@@ -118,6 +123,14 @@
       </div>
       <p class="muted" style="margin:10px 0 0">Si la sala se achica y no caben todos, se van los que llevan más tiempo.
         Para que se vea grande en el celular, que quede más o menos cuadrada (p. ej. 3×3 o 4×4).</p>
+      <label class="autofit" title="Si hay más personas sentadas que espectadores en vivo, sale la que lleva más tiempo sin actividad">
+        <input type="checkbox" id="autoFit">
+        <div>
+          <div class="t">Ajustar a los espectadores</div>
+          <div class="muted" id="autoFitInfo">Saca a quien lleve más tiempo sin actividad si hay más sentados que espectadores. Siempre queda al menos uno.</div>
+        </div>
+        <div class="viewers" title="Espectadores en vivo según TikTok">👀 <span id="viewersN">–</span></div>
+      </label>
     </section>
 
     <section>
@@ -172,6 +185,16 @@
       <p class="muted" style="margin:0">Pasan por los mismos filtros que TikTok: un usuario bloqueado no entra.</p>
     </section>
 
+    <section>
+      <h2>Simular espectadores</h2>
+      <div class="form" style="margin:0 0 6px">
+        <div class="line">
+          <input id="viewersCount" type="number" min="0" max="99999" value="2" style="width:100px" title="Espectadores">
+          <button class="primary" id="viewersBtn">👀 Fijar espectadores</button>
+        </div>
+        <p class="muted" style="margin:6px 0 0">Para probar "Ajustar a los espectadores". En vivo, TikTok lo actualiza solo.</p>
+      </div>
+    </section>
     <section>
       <h2>Simular corazones</h2>
       <div class="form" style="margin:0">
@@ -250,6 +273,13 @@ function renderState() {
   $('colsMinus').disabled = state.cols <= state.minCols;
   $('colsPlus').disabled = state.cols >= state.maxCols;
   renderMatrix();
+  $('autoFit').checked = !!state.autoFit;
+  $('viewersN').textContent = state.viewers ?? '–';
+  const sentados = state.roster.length;
+  $('autoFitInfo').textContent = !state.autoFit
+    ? 'Desactivado: solo salen al llenarse la sala o si los sacas.'
+    : state.viewers == null ? 'Activado. Esperando el número de espectadores de TikTok…'
+    : `Activado: ${sentados} en la sala, ${state.viewers} espectador${state.viewers === 1 ? '' : 'es'}. Siempre queda al menos uno.`;
   $('tiktok').textContent = 'TikTok: ' + state.tiktok;
   $('overlays').replaceChildren('Overlays abiertos: ', el('b', { textContent: state.overlays }));
 
@@ -321,6 +351,8 @@ function renderEvents() {
 }
 
 const setLayout = (rows, cols) => send({ type: 'setLayout', rows, cols });
+$('autoFit').onchange = e => send({ type: 'setAutoFit', on: e.target.checked });
+$('viewersBtn').onclick = () => send({ type: 'testViewers', count: Number($('viewersCount').value) });
 $('rowsMinus').onclick = () => setLayout(state.rows - 1, state.cols);
 $('rowsPlus').onclick = () => setLayout(state.rows + 1, state.cols);
 $('colsMinus').onclick = () => setLayout(state.rows, state.cols - 1);

@@ -14,7 +14,7 @@ const MIN_COLS = 2, MAX_COLS = 8;               // sillas por fila
 
 // ---------- Configuración guardada (filas y bloqueados) ----------
 const CONFIG_FILE = path.join(__dirname, 'config.json');
-let config = { rows: 3, cols: 3, blocked: {} };          // blocked: id -> nombre
+let config = { rows: 3, cols: 3, blocked: {}, autoFit: false };   // autoFit: ajustar la sala a los espectadores          // blocked: id -> nombre
 try { config = { ...config, ...JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) }; } catch {}
 const saveConfig = () => fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), () => {});
 
@@ -168,9 +168,56 @@ function bannerData() {
 }
 const sendBanner = () => send('banner', bannerData());
 
+// ---------- Ajustar la sala al número de espectadores ----------
+// TikTok no avisa quién sale, pero sí cuántos espectadores hay. Con la opción activa,
+// si hay más personas sentadas que espectadores, se saca (de una en una) a la que lleva
+// más tiempo sin actividad. Siempre queda al menos una persona en la sala.
+let viewers = null;                      // espectadores en vivo (según TikTok)
+const lastActive = new Map();            // id -> última vez que entró, comentó, regaló o dio corazones
+const autoKicked = new Set();            // ids ya enviados a salir (hasta que el overlay lo confirme)
+let fitTimer = null;
+const FIT_INTERVAL = 2500;               // ms entre una salida y la siguiente
+
+function touch(id) {
+  lastActive.delete(id); lastActive.set(id, Date.now());
+  if (lastActive.size > 1000) lastActive.delete(lastActive.keys().next().value);
+}
+
+function setViewers(n) {
+  n = Math.round(Number(n));
+  if (!Number.isFinite(n) || n < 0 || n === viewers) return;
+  viewers = n;
+  sendState(); scheduleFit();
+}
+
+function setAutoFit(on) {
+  config.autoFit = !!on; saveConfig();
+  logEvent('rows', '', '', on ? 'Ajustar a espectadores: activado' : 'Ajustar a espectadores: desactivado');
+  sendState(); scheduleFit();
+}
+
+function scheduleFit(delay = 0) {
+  if (!fitTimer) fitTimer = setTimeout(() => { fitTimer = null; fitToViewers(); }, delay);
+}
+
+function fitToViewers() {
+  if (!config.autoFit || viewers === null) return;
+  const present = roster.filter(p => !autoKicked.has(p.id));
+  const target = Math.max(1, viewers);
+  if (present.length <= target) return;
+  // el que lleva más tiempo sin actividad; a igualdad, el de la silla más alejada de la entrada
+  const victim = present.slice().sort((a, b) =>
+    ((lastActive.get(a.id) || 0) - (lastActive.get(b.id) || 0)) || (b.seat - a.seat))[0];
+  autoKicked.add(victim.id);
+  logEvent('kick', victim.id, victim.name, `auto: ${viewers} espectador${viewers === 1 ? '' : 'es'}`);
+  send('overlay', { type: 'kick', id: victim.id });
+  if (present.length - 1 > target) scheduleFit(FIT_INTERVAL);
+}
+
 // ---------- Acciones ----------
 function userJoined(id, name) {
   if (config.blocked[id]) return logEvent('join-blocked', id, name);
+  touch(id); autoKicked.delete(id);
   logEvent('join', id, name);
   send('overlay', { type: 'join', id, name, look: lookOf(id) });
   lastJoin = { id, name, time: Date.now() }; saveScores(); scheduleBanner();
@@ -179,6 +226,7 @@ function userJoined(id, name) {
 function userChat(id, name, text) {
   if (config.blocked[id]) return logEvent('chat-blocked', id, name, text);
   logEvent('chat', id, name, text);
+  touch(id); autoKicked.delete(id);
   // el overlay lo hace entrar si no está sentado
   send('overlay', { type: 'chat', id, name, text, look: lookOf(id) });
   // comentar "cambio" le da una apariencia nueva
@@ -191,6 +239,7 @@ function userGift(id, name, gift) {
   const desc = `${gift.name}${gift.count > 1 ? ' x' + gift.count : ''} (${gift.diamonds * gift.count} 💎)`;
   if (config.blocked[id]) return logEvent('gift-blocked', id, name, desc);
   logEvent('gift', id, name, desc);
+  touch(id); autoKicked.delete(id);
   // el overlay lo hace entrar si no está sentado
   send('overlay', { type: 'gift', id, name, gift, look: lookOf(id) });
   addPoints(id, name, 'gift', gift.diamonds * gift.count);
@@ -199,6 +248,7 @@ function userGift(id, name, gift) {
 // Corazones (tap tap): no se muestran en la sala, solo suman puntos
 function userLike(id, name, count) {
   if (config.blocked[id] || !(count > 0)) return;
+  touch(id);
   addPoints(id, name, 'like', count);
 }
 
@@ -274,7 +324,7 @@ function send(role, msg) {
 function sendState() {
   send('panel', {
     type: 'state', rows: config.rows, cols: config.cols, minRows: MIN_ROWS, maxRows: MAX_ROWS,
-    minCols: MIN_COLS, maxCols: MAX_COLS,
+    minCols: MIN_COLS, maxCols: MAX_COLS, autoFit: config.autoFit, viewers,
     blocked: Object.entries(config.blocked).map(([id, name]) => ({ id, name })),
     roster: roster.map(p => ({ id: p.id, name: p.name, seat: p.seat, look: looks.get(p.id) || p.look || null })), tiktok: tiktokStatus,
     palettes: PALETTES, remembered: looks.size, maxRemembered: MAX_LOOKS,
@@ -299,13 +349,16 @@ wss.on('connection', ws => {
     }
     if (ws.role === 'overlay' && m.type === 'roster') {
       roster = Array.isArray(m.people) ? m.people.slice(0, MAX_ROWS * MAX_COLS) : [];
-      saveRoom();
+      for (const id of autoKicked) if (!roster.some(p => p.id === id)) autoKicked.delete(id);
+      saveRoom(); scheduleFit(FIT_INTERVAL);
       return sendState();
     }
     if (ws.role !== 'panel') return;
     // órdenes del panel
     if (m.type === 'setLayout') setLayout(m.rows, m.cols);
     if (m.type === 'kick') kick(m.id, m.name);
+    if (m.type === 'setAutoFit') setAutoFit(m.on);
+    if (m.type === 'testViewers') setViewers(m.count);
     if (m.type === 'block') block(m.id, m.name);
     if (m.type === 'unblock') unblock(m.id);
     if (m.type === 'resetScores') resetScores();
@@ -379,6 +432,9 @@ function connectTikTok() {
     const u = userOf(data);
     if (u) userJoined(u.id, u.name);
   });
+
+  // Número de espectadores en vivo (formato nuevo: total; antiguo: viewerCount)
+  conn.on(WebcastEvent.ROOM_USER, data => setViewers(data.total ?? data.viewerCount));
 
   conn.on(WebcastEvent.LIKE, data => {
     if (isDuplicate(data)) return;
