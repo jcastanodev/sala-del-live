@@ -485,6 +485,7 @@ function renderTop() {
     el('span', { className: 'name', textContent: u.name, title: u.id }),
     el('span', { className: 'muted', textContent: `💬${fmt(u.comments)} ❤️${fmt(u.likes)} 🎁${fmt(u.diamonds)}💎` }),
     el('b', { textContent: fmt(u.points), style: 'min-width:60px;text-align:right;color:#ffe08a' }),
+    btn('Quitar', () => { if (confirm(`¿Quitar a ${u.name} del top? Perderá sus ${fmt(u.points)} puntos.`)) send({ type: 'removeScore', id: u.id }); }, 'red'),
   )) : [el('div', { className: 'empty', textContent: 'Nadie tiene puntos todavía' })]));
 }
 $('resetScores').onclick = () => { if (confirm('¿Reiniciar los puntos de todos? El top quedará vacío.')) send({ type: 'resetScores' }); };

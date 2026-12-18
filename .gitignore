@@ -5,6 +5,7 @@ config.json
 room.json
 looks.json
 scores.json
+simpsons.json
 
 # Configuración local del editor
 .claude/

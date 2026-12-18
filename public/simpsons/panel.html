@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Panel · Banner sala 16:9</title>
+<style>
+  :root { --bg:#14111c; --card:#1f1a2b; --line:#342b45; --text:#ece8f4; --muted:#9a90ad;
+          --pink:#ff4f9a; --green:#2ecc71; --orange:#e67e22; --red:#e74c3c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { margin:0; font-size:18px; color:var(--pink); }
+  header a { color:var(--muted); }
+  .pill { padding:3px 10px; border-radius:99px; background:var(--card); border:1px solid var(--line); color:var(--muted); font-size:12px; }
+  .pill b { color:var(--text); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--orange); }
+  .dot.ok { background:var(--green); }
+  main { display:grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap:16px; padding:16px 20px; align-items:start; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
+  h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  button { font:inherit; border:1px solid var(--line); background:#2a2338; color:var(--text); border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button:hover { border-color:var(--muted); }
+  button.primary { background:var(--pink); border-color:var(--pink); color:#fff; font-weight:600; }
+  input, select { font:inherit; background:#15111e; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  input[type=text] { width:100%; }
+  .preview { aspect-ratio:16/9; width:100%; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#000; }
+  .preview iframe { width:100%; height:100%; border:0; display:block; }
+  .muted { color:var(--muted); font-size:12px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .check { display:flex; align-items:center; gap:8px; padding:8px 10px; background:#15111e; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .check input { width:17px; height:17px; accent-color:var(--pink); }
+  .range { display:grid; grid-template-columns: 170px 1fr 52px; align-items:center; gap:10px; margin-top:10px; }
+  .range input { accent-color:var(--pink); }
+  .range b { text-align:right; font-variant-numeric:tabular-nums; }
+  .chars { display:grid; gap:10px; }
+  .char { display:grid; grid-template-columns: 76px 1fr; gap:12px; align-items:center; padding:10px; background:#15111e; border:1px solid var(--line); border-radius:8px; }
+  .char.off { opacity:.5; }
+  .char canvas { width:76px; height:96px; image-rendering:pixelated; background:#e9b872; border-radius:6px; }
+  .char .f { display:grid; gap:6px; }
+  .char .row { display:flex; gap:6px; align-items:center; }
+  .char .row label { font-size:11px; color:var(--muted); width:52px; flex:none; text-transform:uppercase; letter-spacing:.04em; }
+  .tag { font-size:11px; padding:1px 6px; border-radius:4px; background:#2a2338; color:var(--muted); }
+  .list { max-height:360px; overflow:auto; }
+  .item { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #2a2338; }
+  .item:last-child { border-bottom:0; }
+  .item .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .rk { width:26px; font-weight:800; color:#ffe08a; }
+  .empty { color:var(--muted); padding:10px 0; }
+  .tests { display:grid; gap:8px; }
+  .tests .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .tests .row input[type=text] { flex:1; min-width:140px; width:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Banner sala 16:9</h1>
+  <span class="pill"><span class="dot" id="srvDot"></span>Servidor</span>
+  <span class="pill">Banners abiertos: <b id="screens">0</b></span>
+  <span class="pill" id="tiktok">TikTok: …</span>
+  <a href="/simpsons" target="_blank">Abrir banner ↗</a>
+  <a href="/panel" target="_blank">Panel de la sala ↗</a>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>Vista previa <span class="muted">sin sonido · URL para OBS: <code id="url"></code></span></h2>
+      <div class="preview"><iframe src="/simpsons?mute=1" title="Vista previa del banner"></iframe></div>
+    </section>
+
+    <section>
+      <h2>Pruebas</h2>
+      <div class="tests">
+        <div class="row">
+          <input type="text" id="tName" placeholder="Nombre (vacío = aleatorio)">
+          <button id="tJoin">👋 Entra</button>
+          <button id="tLike">❤️ Corazones</button>
+          <button id="tGift">🎁 Regalo</button>
+        </div>
+        <div class="row">
+          <input type="text" id="tText" placeholder="Comentario (prueba también con el nombre de un personaje)">
+          <button id="tChat" class="primary">💬 Comentar</button>
+        </div>
+        <div class="row">
+          <span class="muted">Cambiar a personaje comentando su nombre:</span>
+          <span id="tSwitch" class="row"></span>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>En el sofá <span class="muted">top de puntos de la sala</span></h2>
+      <div id="sofa" class="list"></div>
+    </section>
+
+    <section>
+      <h2>Usuarios recientes <span class="muted">personaje asignado</span></h2>
+      <div id="recent" class="list"></div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>Qué se muestra</h2>
+      <div class="grid2">
+        <label class="check"><input type="checkbox" data-k="showJoin"> 👋 Bienvenidas</label>
+        <label class="check"><input type="checkbox" data-k="showChat"> 💬 Comentarios</label>
+        <label class="check"><input type="checkbox" data-k="showLikes"> ❤️ Corazones</label>
+        <label class="check"><input type="checkbox" data-k="showGifts"> 🎁 Regalos</label>
+        <label class="check"><input type="checkbox" data-k="switchByName"> 🔁 Cambiar personaje al comentar su nombre</label>
+        <label class="check"><input type="checkbox" data-k="sound"> 🔊 Sonidos</label>
+      </div>
+      <div class="range"><span>Bienvenida visible (s)</span><input type="range" min="2" max="20" step="1" data-k="welcomeSeconds"><b></b></div>
+      <div class="range"><span>Personaje asomado (s)</span><input type="range" min="2" max="20" step="1" data-k="peekSeconds"><b></b></div>
+      <div class="range"><span>Tamaño del texto</span><input type="range" min="0.6" max="1.6" step="0.05" data-k="textScale"><b></b></div>
+      <div class="range"><span>Puestos del sofá</span><input type="range" min="1" max="3" step="1" data-k="sofaSeats"><b></b></div>
+    </section>
+
+    <section>
+      <h2>Personajes <span class="muted">public/simpsons/characters.json</span></h2>
+      <p class="muted" style="margin-top:0">El nombre y los alias son las palabras que, al comentarlas, cambian al usuario a ese personaje
+        (sin importar tildes ni mayúsculas; también vale "soy …" o "quiero ser …"). Separa los alias con comas.
+        Para usar tus propias imágenes 8 bits, ponlas en <code>public/simpsons/assets/</code> y llena <code>sprites</code> en el JSON
+        (se recarga solo al guardarlo).</p>
+      <div id="chars" class="chars"></div>
+    </section>
+  </div>
+</main>
+
+<script src="/simpsons/draw8.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let ws = null, state = null;
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag); Object.assign(e, props);
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+$('url').textContent = location.origin + '/simpsons';
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => { $('srvDot').classList.add('ok'); send({ type: 'hello', role: 'panel' }); };
+  ws.onclose = () => { $('srvDot').classList.remove('ok'); setTimeout(connect, 2000); };
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'state' && m.simpsons) { state = m; render(); } };
+}
+connect();
+
+// ---------- Ajustes ----------
+let settingsTimer = null;
+document.querySelectorAll('[data-k]').forEach(inp => {
+  const k = inp.dataset.k;
+  const push = () => {
+    if (inp.type === 'range') inp.nextElementSibling.textContent = inp.value;
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => send({ type: 'sSettings', settings: { [k]: inp.type === 'checkbox' ? inp.checked : Number(inp.value) } }), 150);
+  };
+  inp.addEventListener(inp.type === 'range' ? 'input' : 'change', push);
+});
+function renderSettings(s) {
+  document.querySelectorAll('[data-k]').forEach(inp => {
+    if (document.activeElement === inp) return;
+    const v = s[inp.dataset.k];
+    if (inp.type === 'checkbox') inp.checked = !!v;
+    else { inp.value = v; inp.nextElementSibling.textContent = v; }
+  });
+}
+
+// ---------- Personajes ----------
+function charCanvas(c) {
+  const cv = el('canvas', { width: 76, height: 96 }), g = cv.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  const sp = c.sprites && (c.sprites.stand || c.sprites.sit);
+  if (sp) {
+    const im = new Image();
+    im.onload = () => { const h = 88, w = im.naturalWidth * h / im.naturalHeight; g.drawImage(im, 38 - w / 2, 92 - h, w, h); };
+    im.src = /^(https?:|\/)/.test(sp) ? sp : '/simpsons/assets/' + sp;
+  } else DRAW8.drawChar(g, c.pixel || c.id, 38, 92, 84 * Math.min(1, (c.height || 360) / 390));
+  return cv;
+}
+let charsSig = '';
+function renderChars(list) {
+  const sig = JSON.stringify(list.map(c => [c.id, c.name, c.aliases, c.enabled, c.sprites, c.pixel]));
+  if (sig === charsSig || $('chars').contains(document.activeElement)) return;
+  charsSig = sig;
+  $('chars').replaceChildren(...list.map(c => {
+    const name = el('input', { type: 'text', value: c.name });
+    const aliases = el('input', { type: 'text', value: (c.aliases || []).join(', '), placeholder: 'otras palabras…' });
+    const on = el('input', { type: 'checkbox', checked: c.enabled !== false });
+    const save = () => send({ type: 'sEditChar', charId: c.id, name: name.value,
+      aliases: aliases.value.split(',').map(s => s.trim()).filter(Boolean), enabled: on.checked });
+    name.onchange = save; aliases.onchange = save; on.onchange = save;
+    return el('div', { className: 'char' + (c.enabled === false ? ' off' : '') }, charCanvas(c),
+      el('div', { className: 'f' },
+        el('div', { className: 'row' }, el('label', { textContent: 'Nombre' }), name),
+        el('div', { className: 'row' }, el('label', { textContent: 'Alias' }), aliases),
+        el('div', { className: 'row' },
+          el('label', { className: 'check', style: 'padding:3px 8px' }, on, ' Activo'),
+          el('span', { className: 'tag', textContent: c.sprites ? 'sprites propios' : '8 bits de relleno' }),
+          el('span', { className: 'tag', textContent: `${(c.phrases && c.phrases.welcome || []).length} frases` }))));
+  }));
+}
+
+function charSelect(u) {
+  const s = el('select');
+  for (const c of state.simpsons.characters) s.append(el('option', { value: c.id, textContent: c.name + (c.enabled === false ? ' (inactivo)' : ''), selected: c.id === u.char }));
+  s.onchange = () => send({ type: 'sAssign', id: u.id, name: u.name, charId: s.value });
+  return s;
+}
+
+function render() {
+  const S = state.simpsons;
+  $('screens').textContent = S.screens;
+  $('tiktok').textContent = 'TikTok: ' + state.tiktok;
+  renderSettings(S.settings);
+  renderChars(S.characters);
+  if (!document.activeElement || !document.activeElement.closest('#sofa, #recent')) {
+    $('sofa').replaceChildren(...(S.sofa.length ? S.sofa.map((u, i) => el('div', { className: 'item' },
+      el('span', { className: 'rk', textContent: '#' + (i + 1) }),
+      el('span', { className: 'name', textContent: u.name, title: u.id }),
+      el('span', { className: 'muted', textContent: Number(u.points).toLocaleString('es') + ' pts' }),
+      charSelect(u))) : [el('div', { className: 'empty', textContent: 'Nadie tiene puntos todavía' })]));
+    $('recent').replaceChildren(...(S.recent.length ? S.recent.map(u => el('div', { className: 'item' },
+      el('span', { className: 'name', textContent: u.name, title: u.id }),
+      el('span', { className: 'muted', textContent: new Date(u.time).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) }),
+      charSelect(u))) : [el('div', { className: 'empty', textContent: 'Todavía no ha llegado nadie' })]));
+  }
+  $('tSwitch').replaceChildren(...S.characters.filter(c => c.enabled !== false).map(c =>
+    el('button', { textContent: c.name, onclick: () => send({ type: 'testChat', name: testName(), text: c.name }) })));
+}
+
+// ---------- Pruebas (pasan por los mismos filtros que TikTok) ----------
+const NAMES = ['pixel_pao', 'el_tavo', 'Lunita', 'gamer_123', 'DonPepe', 'CamiloXD', 'sofi.rs', 'nachito', 'la_flaca', 'Juanjo'];
+let lastRandom = null;
+function testName() {
+  const v = $('tName').value.trim();
+  if (v) return v;
+  return lastRandom || (lastRandom = NAMES[Math.floor(Math.random() * NAMES.length)]);
+}
+$('tJoin').onclick = () => { if (!$('tName').value.trim()) lastRandom = NAMES[Math.floor(Math.random() * NAMES.length)] + Math.floor(Math.random() * 99); send({ type: 'testJoin', name: testName() }); };
+$('tChat').onclick = () => send({ type: 'testChat', name: testName(), text: $('tText').value.trim() || '¡Hola a todos! 👋' });
+$('tText').onkeydown = e => { if (e.key === 'Enter') $('tChat').click(); };
+$('tLike').onclick = () => send({ type: 'testLike', name: testName(), count: 5 + Math.floor(Math.random() * 20) });
+const GIFTS = [{ name: 'Rosa', emoji: '🌹', diamonds: 1 }, { name: 'Dona', emoji: '🍩', diamonds: 30 },
+  { name: 'Corona', emoji: '👑', diamonds: 99 }, { name: 'León', emoji: '🦁', diamonds: 299 }];
+$('tGift').onclick = () => { const g = GIFTS[Math.floor(Math.random() * GIFTS.length)];
+  send({ type: 'testGift', name: testName(), gift: { ...g, count: 1 + Math.floor(Math.random() * 3) } }); };
+</script>
+</body>
+</html>

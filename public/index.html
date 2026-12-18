@@ -10,6 +10,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
+<script src="/emotes.js"></script>
 <script>
 // =====================================================================
 //  Sala del Live: cada espectador que entra camina hasta una silla.
@@ -221,13 +222,14 @@ function applyLook(p, look) {
 }
 
 // Comentario: burbuja debajo del personaje (si no está sentado, entra)
-function chat(id, name, text, look) {
+function chat(id, name, text, look, emotes) {
   let p = seats.find(q => q && q.id === id);
   if (!p) p = join(id, name, look);
   if (!p) return;
   applyLook(p, look);
   sfx.chat();
-  p.bubble = { text: String(text), t: 0, life: Math.min(14, 4 + text.length * 0.08) };
+  EmoteText.preload(emotes);
+  p.bubble = { text: String(text), emotes: emotes || [], t: 0, life: Math.min(14, 4 + String(text).length * 0.08) };
 }
 
 
@@ -483,24 +485,27 @@ const BUBBLE_SIZES = [
   { font: 9,  lines: 5 },
 ];
 const BUBBLE_W = 104;      // ancho máximo del texto
+// (mide con EmoteText para contar los emotes y no partir emojis por la mitad)
 function wrapText(text, maxW, maxLines) {
-  const words = text.split(/\s+/), lines = [];
+  const mw = s => EmoteText.measure(ctx, s), G = EmoteText.graphemes;
+  const words = text.split(/\s+/).filter(Boolean), lines = [];
   let cur = '';
   for (let w of words) {
-    while (ctx.measureText(w).width > maxW) {          // palabra larguísima: cortarla
-      let k = w.length; while (k > 1 && ctx.measureText(w.slice(0, k)).width > maxW) k--;
+    while (mw(w) > maxW) {                               // palabra larguísima: cortarla
+      const gs = G(w); let k = gs.length;
+      while (k > 1 && mw(gs.slice(0, k).join('')) > maxW) k--;
       if (cur) { lines.push(cur); cur = ''; }
-      lines.push(w.slice(0, k)); w = w.slice(k);
+      lines.push(gs.slice(0, k).join('')); w = gs.slice(k).join('');
     }
     const t = cur ? cur + ' ' + w : w;
-    if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+    if (mw(t) > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
   }
   if (cur) lines.push(cur);
   if (lines.length > maxLines) {
     lines.length = maxLines;
-    let last = lines[maxLines - 1];
-    while (last.length && ctx.measureText(last + '…').width > maxW) last = last.slice(0, -1);
-    lines[maxLines - 1] = last + '…';
+    let gs = G(lines[maxLines - 1]);
+    while (gs.length && mw(gs.join('') + '…') > maxW) gs.pop();
+    lines[maxLines - 1] = gs.join('') + '…';
   }
   return lines;
 }
@@ -527,7 +532,7 @@ function drawBubble(p) {
   if (!b.layout) b.layout = layoutBubble(b.text);
   const { font, lines } = b.layout, lh = font + 1;
   ctx.font = `bold ${font}px sans-serif`; ctx.textAlign = 'center';
-  const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 12;
+  const w = Math.max(...lines.map(l => EmoteText.measure(ctx, l))) + 12;
   const h = lines.length * lh + 7;
   const x = Math.round(p.x), y = Math.round(p.y) + 12;
   ctx.translate(x, y); ctx.scale(pop, pop);
@@ -538,7 +543,7 @@ function drawBubble(p) {
   ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.fillRect(-5, -1, 10, 3);       // tapa la unión de la colita
   ctx.fillStyle = '#1b1424';
-  lines.forEach((l, i) => ctx.fillText(l, 0, 2 + font + i * lh));
+  lines.forEach((l, i) => EmoteText.fill(ctx, l, 0, 2 + font + i * lh, b.emotes));
   ctx.restore();
 }
 
@@ -801,7 +806,7 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === 'restore') { restore(m.people || []); sendRoster(); }
     if (m.type === 'join') join(m.id, m.name, m.look);
-    if (m.type === 'chat') chat(m.id, m.name, m.text, m.look);
+    if (m.type === 'chat') chat(m.id, m.name, m.text, m.look, m.emotes);
     if (m.type === 'gift') gift(m.id, m.name, m.gift, m.look);
     if (m.type === 'like') like(m.id, m.count);
     if (m.type === 'look') { const p = seats.find(q => q && q.id === m.id); if (p) applyLook(p, m.look); }

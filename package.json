@@ -23,6 +23,7 @@
     "url": "https://github.com/jcastanodev/sala-del-live.git"
   },
   "dependencies": {
+    "emojilib": "^4.0.3",
     "tiktok-live-connector": "^2.6.0",
     "ws": "^8.23.3"
   }

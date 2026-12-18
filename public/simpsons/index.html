@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Banner sala · 16:9</title>
+<style>
+  /* Banner 16:9 pensado para la parte de arriba de un live vertical: se diseña a 1600 × 900
+     y se escala para caber en la ventana (fuente de navegador de OBS / TikTok LIVE Studio). */
+  html, body { margin:0; height:100%; background:transparent; overflow:hidden; }
+  canvas { display:block; width:100%; height:100%; object-fit:contain; image-rendering:pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1600" height="900"></canvas>
+<script src="/simpsons/draw8.js"></script>
+<script src="/emotes.js"></script>
+<script>
+const W = 1600, H = 900;
+const FLOOR = 650;                 // línea donde la pared se une con el suelo
+const SEAT_Y = 705;                // pies de los que están en el sofá
+const SEAT_X = [800, 572, 1028];   // 1.º en el centro, 2.º a la izquierda, 3.º a la derecha
+const MEDAL = ['#ffd43b', '#d6dde6', '#e0915a'];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+g.imageSmoothingEnabled = false;
+const FONT = '"Arial Black", "Trebuchet MS", system-ui, sans-serif';
+const MUTED = new URLSearchParams(location.search).has('mute');
+
+let S = { settings: { peekSeconds: 6, welcomeSeconds: 7, textScale: 1, sound: true }, characters: [], scene: {}, top: [] };
+let now = 0;
+const rand = a => a[Math.floor(Math.random() * a.length)];
+const clip = (s, n) => { s = String(s || ''); const a = [...s]; return a.length > n ? a.slice(0, n - 1).join('') + '…' : s; };
+
+// ---------- Imágenes (sprites y escena propios) ----------
+const imgs = {};
+function img(src) {
+  if (!src) return null;
+  const url = /^(https?:|data:|\/)/.test(src) ? src : '/simpsons/assets/' + src;
+  let i = imgs[url];
+  if (!i) { i = imgs[url] = new Image(); i.crossOrigin = 'anonymous'; i.src = url; }
+  return i.complete && i.naturalWidth ? i : null;
+}
+const charDef = id => S.characters.find(c => c.id === id) || S.characters.find(c => c.enabled !== false) || S.characters[0];
+
+// Dibuja el personaje (sprites propios si los hay; si no, el de relleno 8 bits).
+// Devuelve la Y de lo más alto (para el nombre y la burbuja).
+function drawCharacter(id, x, y, a, { pose = 'stand', lean = 0, scale = 1, wave = false } = {}) {
+  const ch = charDef(id);
+  if (!ch) return y - 300;
+  const sitting = pose === 'sit';
+  const talk = a.talkUntil > now && Math.floor(now * 7 + a.seed) % 2 === 0;
+  const blink = a.blinkUntil > now;
+  const frame = Math.floor(now * 6) % 2;
+  g.save(); g.translate(x, y); g.rotate(lean); g.scale(scale, scale);
+  let top;
+  const sp = ch.sprites;
+  const pick = () => {
+    if (!sp) return null;
+    const f = v => Array.isArray(v) ? v[Math.floor(now * 6) % v.length] : v;
+    const order = sitting
+      ? [talk && sp.sitTalk, blink && sp.sitBlink, sp.sit, talk && sp.talk, blink && sp.blink, sp.stand]
+      : pose === 'walk' ? [sp.walk, sp.stand]
+      : [talk && sp.talk, blink && sp.blink, sp.stand];
+    for (const o of order) { const im = o && img(f(o)); if (im) return im; }
+    return null;
+  };
+  const im = pick();
+  if (im) {
+    const h = sitting ? (ch.sitHeight || ch.height * 0.85 || 300) : (ch.height || 360);
+    const w = im.naturalWidth * h / im.naturalHeight;
+    g.drawImage(im, Math.round(-w / 2), Math.round(-h), Math.round(w), Math.round(h));
+    top = -h;
+  } else {
+    top = DRAW8.drawChar(g, ch.pixel || ch.id, 0, 0, ch.height || 360,
+      { pose, frame, blink, talk, wave, t: now });
+  }
+  g.restore();
+  return y + top * scale;
+}
+
+function newActor(extra) {
+  return { seed: Math.random() * 10, blinkAt: now + 1 + Math.random() * 3, blinkUntil: 0, talkUntil: 0, ...extra };
+}
+function tickBlink(a) {
+  if (now > a.blinkAt) { a.blinkUntil = now + 0.14; a.blinkAt = now + 2 + Math.random() * 3.5; }
+}
+
+// ---------- Sofá: el top de la sala ----------
+const sofa = new Map();      // id -> actor
+function syncSofa(top) {
+  const ids = new Set(top.map(u => u.id));
+  for (const a of sofa.values()) if (!ids.has(a.id) && a.state !== 'leave') {
+    a.state = 'leave'; a.tx = a.x < W / 2 ? -260 : W + 260;
+  }
+  top.forEach((u, i) => {
+    const tx = SEAT_X[i];
+    let a = sofa.get(u.id);
+    if (!a) {
+      const fromLeft = tx < W / 2 || (tx === W / 2 && Math.random() < 0.5);
+      a = newActor({ id: u.id, x: fromLeft ? -220 : W + 220, y: SEAT_Y, state: 'walk', char: u.char });
+      sofa.set(u.id, a);
+    }
+    if (a.state === 'leave') a.state = 'walk';
+    a.name = u.name; a.points = u.points; a.rank = i;
+    if (a.char !== u.char) { if (a.state === 'sit') poof(a.x, SEAT_Y - 160); a.char = u.char; }
+    if (a.tx !== tx) { a.tx = tx; if (a.state === 'sit') a.state = 'walk'; }
+  });
+}
+function updateSofa(dt) {
+  for (const a of [...sofa.values()]) {
+    tickBlink(a);
+    if (a.state === 'walk' || a.state === 'leave') {
+      const d = a.tx - a.x, step = 430 * dt;
+      a.dir = Math.sign(d) || a.dir;
+      if (Math.abs(d) <= step) {
+        a.x = a.tx;
+        if (a.state === 'leave') sofa.delete(a.id);
+        else { a.state = 'sit'; a.satAt = now; }
+      } else a.x += Math.sign(d) * step;
+    }
+  }
+}
+function drawSofaActors() {
+  const list = [...sofa.values()].sort((a, b) => (a.state === 'sit' ? 0 : 1) - (b.state === 'sit' ? 0 : 1));
+  for (const a of list) {
+    const sitting = a.state === 'sit';
+    const hop = sitting && now - a.satAt < 0.25 ? Math.sin((now - a.satAt) / 0.25 * Math.PI) * 30 : 0;
+    a.top = drawCharacter(a.char, a.x, a.y - hop, a, { pose: sitting ? 'sit' : 'walk' });
+  }
+  for (const a of list) if (a.state === 'sit') nameTag(a);
+}
+function nameTag(a) {
+  const k = S.settings.textScale || 1;
+  const y = a.top - 18 - (a.rank === 0 ? 34 : 0);
+  const name = clip(a.name, 11);
+  g.font = `900 ${Math.round(38 * k)}px ${FONT}`;
+  const tw = g.measureText(name).width, bw = tw + 76 * k, bh = 60 * k;
+  // el 2.º y el 3.º se abren hacia fuera para no pisar la etiqueta del 1.º
+  const cx = a.x + (a.rank === 1 ? -Math.max(0, bw / 2 - 100) : a.rank === 2 ? Math.max(0, bw / 2 - 100) : 0);
+  const x = cx - bw / 2;
+  box(x, y - bh, bw, bh, 'rgba(20,14,30,.88)', MEDAL[a.rank], 6);
+  // medalla
+  g.fillStyle = MEDAL[a.rank]; g.beginPath(); g.arc(x + 30 * k, y - bh / 2, 20 * k, 0, 7); g.fill();
+  g.fillStyle = '#1d1420'; g.font = `900 ${Math.round(26 * k)}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(a.rank + 1, x + 30 * k, y - bh / 2 + 1);
+  g.font = `900 ${Math.round(38 * k)}px ${FONT}`; g.textAlign = 'left';
+  outline(name, x + 58 * k, y - bh / 2 + 2, '#ffffff', 5);
+  // puntos
+  g.font = `900 ${Math.round(26 * k)}px ${FONT}`; g.textAlign = 'center';
+  outline(Number(a.points || 0).toLocaleString('es') + ' pts', cx, y + 20 * k, '#ffe066', 6);
+}
+
+// ---------- Personajes que se asoman por los lados ----------
+const slots = { left: null, right: null };
+let center = null;           // mensaje centrado bajo el sofá
+const queue = [];
+const ENTER = 0.45, EXIT = 0.4;
+
+function enqueue(ev) {
+  // corazones del mismo usuario: se suman al que ya se ve o al que espera
+  if (ev.kind === 'like') {
+    for (const s of Object.values(slots)) if (s && s.ev.id === ev.id && s.ev.kind === 'like' && s.phase !== 'exit') {
+      s.ev.count += ev.count; s.until = Math.max(s.until, now + 3); s.actor.talkUntil = now + 1; burstHearts(s); return;
+    }
+    const q = queue.find(e => e.id === ev.id && e.kind === 'like');
+    if (q) { q.count += ev.count; return; }
+  }
+  // un nuevo comentario del mismo usuario reemplaza su burbuja
+  if (ev.kind === 'chat' || ev.kind === 'gift') {
+    for (const s of Object.values(slots)) if (s && s.ev.id === ev.id && (s.ev.kind === 'chat' || s.ev.kind === 'gift' || s.ev.kind === 'like') && s.phase !== 'exit') {
+      showIn(s.side, ev, s.actor); return;
+    }
+  }
+  queue.push(ev);
+  while (queue.length > 30) {
+    const i = queue.findIndex(e => e.kind === 'like');
+    queue.splice(i >= 0 ? i : 0, 1);
+  }
+}
+
+function pump() {
+  for (let i = 0; i < queue.length; i++) {
+    const ev = queue[i];
+    const needsCenter = ev.kind === 'join' || ev.kind === 'switch';
+    if (needsCenter && center) continue;
+    const free = ['left', 'right'].filter(s => !slots[s]);
+    if (!free.length) return;
+    // si el usuario ya se ve en un lado, espera a que salga (no dos veces el mismo)
+    if (Object.values(slots).some(s => s && s.ev.id === ev.id)) continue;
+    queue.splice(i, 1); i--;
+    showIn(free.length === 2 ? (Math.random() < 0.5 ? 'left' : 'right') : free[0], ev);
+  }
+}
+
+function showIn(side, ev, actor) {
+  const st = S.settings;
+  const ch = charDef(ev.char);
+  const isNew = !actor;
+  actor = actor || newActor({});
+  const hold = ev.kind === 'join' ? st.welcomeSeconds
+    : ev.kind === 'chat' ? Math.min(st.peekSeconds + String(ev.text || '').length / 25, st.peekSeconds * 2)
+    : st.peekSeconds;
+  const s = { side, ev, actor, char: ev.char, t0: isNew ? now : now - ENTER, until: now + ENTER + hold, phase: 'enter' };
+  if (!isNew) { s.t0 = slots[side].t0; }
+  actor.talkUntil = now + (ev.kind === 'join' ? 2.6 : 1.8);
+  slots[side] = s;
+  const name = clip(ev.name, 18);
+  if (ev.kind === 'join' && ch) {
+    const p = rand((ch.phrases && ch.phrases.welcome) || ['¡Escribe algo en el chat!']);
+    center = { title: `¡Bienvenid@ ${name}!`, text: p.replaceAll('{user}', name), t0: now, until: s.until, slot: s };
+    sfx.join();
+  }
+  if (ev.kind === 'switch' && ch) {
+    s.say = rand((ch.phrases && ch.phrases.switch) || ['¡Hola!']);
+    center = { title: `${name} ahora es ${ch.name}`, text: '', t0: now, until: s.until, slot: s, color: '#7dffb0' };
+    poof(side === 'left' ? 160 : W - 160, H - 220);
+    sfx.switch();
+  }
+  if (ev.kind === 'chat') sfx.chat();
+  if (ev.kind === 'like') { burstHearts(s); sfx.like(); }
+  if (ev.kind === 'gift') { sparkles(side === 'left' ? 330 : W - 330, 200); sfx.gift(ev.gift.diamonds * ev.gift.count); if (ev.gift.image) img(ev.gift.image); }
+  // si está sentado en el sofá, también mueve la boca allí
+  const seated = sofa.get(ev.id);
+  if (seated) seated.talkUntil = now + 2;
+}
+
+function updateSlots() {
+  for (const side of ['left', 'right']) {
+    const s = slots[side];
+    if (!s) continue;
+    tickBlink(s.actor);
+    if (now > s.until) s.phase = 'exit';
+    else if (now - s.t0 > ENTER) s.phase = 'hold';
+    if (s.phase === 'exit' && now > s.until + EXIT) {
+      slots[side] = null;
+      if (center && center.slot === s) center = null;
+    }
+  }
+  // corazones del usuario que siguen llegando: sigue hablando
+  pump();
+}
+
+const ease = t => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+const back = t => { t = Math.min(1, Math.max(0, t)); const c = 1.6; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+
+function drawSlots() {
+  for (const side of ['left', 'right']) {
+    const s = slots[side];
+    if (!s) continue;
+    const dir = side === 'left' ? 1 : -1;
+    const shownX = side === 'left' ? 150 : W - 150, hiddenX = side === 'left' ? -280 : W + 280;
+    let k = s.phase === 'exit' ? 1 - ease((now - s.until) / EXIT) : back((now - s.t0) / ENTER);
+    const x = hiddenX + (shownX - hiddenX) * k;
+    const lean = dir * (0.16 + Math.sin(now * 2.2 + s.actor.seed) * 0.03);
+    const top = drawCharacter(s.char, x, H + 12, s.actor, { pose: 'stand', lean, scale: 1.12, wave: s.ev.kind === 'join' });
+    s.headX = x + dir * 40; s.headY = top + 40;
+    const alpha = s.phase === 'exit' ? Math.max(0, k) : Math.min(1, (now - s.t0) / 0.3);
+    if (s.ev.kind !== 'join') drawBubble(s, alpha);
+  }
+}
+
+// ---------- Burbujas ----------
+// (mide con EmoteText para contar los emotes y no partir emojis por la mitad)
+function wrap(text, maxW, maxLines) {
+  const mw = s => EmoteText.measure(g, s), G = EmoteText.graphemes;
+  const words = String(text).split(/\s+/).filter(Boolean), lines = [];
+  let line = '';
+  for (let w of words) {
+    while (mw(w) > maxW) {                           // palabras larguísimas
+      const gs = G(w); let i = gs.length;
+      while (i > 1 && mw(gs.slice(0, i).join('')) > maxW) i--;
+      if (line) { lines.push(line); line = ''; }
+      lines.push(gs.slice(0, i).join('')); w = gs.slice(i).join('');
+    }
+    const t = line ? line + ' ' + w : w;
+    if (mw(t) > maxW && line) { lines.push(line); line = w; } else line = t;
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    const gs = G(lines[maxLines - 1]);
+    while (gs.length && mw(gs.join('') + '…') > maxW) gs.pop();
+    lines[maxLines - 1] = gs.join('') + '…';
+  }
+  return lines;
+}
+
+function drawBubble(s, alpha) {
+  const k = S.settings.textScale || 1, ev = s.ev, left = s.side === 'left';
+  const maxW = 560, pad = 24 * k;
+  g.save(); g.globalAlpha = alpha;
+  // contenido
+  const head = clip(ev.name, 20);
+  let lines = [], big = null, sub = null, icon = null;
+  if (ev.kind === 'chat') { g.font = `800 ${Math.round(44 * k)}px ${FONT}`; lines = wrap(ev.text, maxW - pad * 2, 3); }
+  if (ev.kind === 'switch') { g.font = `800 ${Math.round(42 * k)}px ${FONT}`; lines = wrap(s.say, maxW - pad * 2, 2); }
+  if (ev.kind === 'like') { big = `❤️ x${Number(ev.count).toLocaleString('es')}`; sub = ev.count === 1 ? 'corazón' : 'corazones'; }
+  if (ev.kind === 'gift') {
+    const gi = ev.gift; icon = gi.image ? img(gi.image) : null;
+    big = (icon ? '' : (gi.emoji || '🎁') + ' ') + clip(gi.name, 14) + (gi.count > 1 ? ' x' + gi.count : '');
+    sub = `${Number(gi.diamonds * gi.count).toLocaleString('es')} 💎`;
+  }
+  g.font = `900 ${Math.round(32 * k)}px ${FONT}`;
+  let w = g.measureText(head).width;
+  g.font = `800 ${Math.round(44 * k)}px ${FONT}`;
+  for (const l of lines) w = Math.max(w, EmoteText.measure(g, l));
+  g.font = `900 ${Math.round(58 * k)}px ${FONT}`;
+  if (big) w = Math.max(w, g.measureText(big).width + (icon ? 80 * k : 0));
+  const bw = Math.min(maxW + 80, w + pad * 2);
+  const bh = pad * 2 + 40 * k + lines.length * 52 * k + (big ? 70 * k : 0) + (sub ? 36 * k : 0);
+  const bx = left ? 24 : W - 24 - bw, by = 26;
+  // cola hacia la cabeza del personaje
+  const tx = Math.max(bx + 40, Math.min(bx + bw - 40, s.headX));
+  g.fillStyle = '#ffffff'; g.strokeStyle = '#1d1420'; g.lineWidth = 6;
+  g.beginPath(); g.moveTo(tx - 24, by + bh - 4); g.lineTo(s.headX + (left ? 10 : -10), Math.max(by + bh + 30, s.headY - 30)); g.lineTo(tx + 24, by + bh - 4); g.closePath();
+  g.fill(); g.stroke();
+  box(bx, by, bw, bh, '#ffffff', '#1d1420', 6);
+  g.fillStyle = '#ffffff'; g.fillRect(tx - 20, by + bh - 9, 40, 8);
+  // texto
+  let y = by + pad;
+  g.textBaseline = 'top'; g.textAlign = 'left';
+  g.font = `900 ${Math.round(32 * k)}px ${FONT}`; g.fillStyle = '#d6336c'; g.fillText(head, bx + pad, y); y += 44 * k;
+  g.font = `800 ${Math.round(44 * k)}px ${FONT}`; g.fillStyle = '#1d1420';
+  for (const l of lines) { EmoteText.fill(g, l, bx + pad, y, ev.emotes); y += 52 * k; }
+  if (big) {
+    let x = bx + pad;
+    if (icon) { g.drawImage(icon, x, y, 64 * k, 64 * k); x += 76 * k; }
+    g.font = `900 ${Math.round(58 * k)}px ${FONT}`; g.fillStyle = ev.kind === 'like' ? '#e03131' : '#7048e8';
+    g.fillText(big, x, y); y += 70 * k;
+  }
+  if (sub) { g.font = `800 ${Math.round(30 * k)}px ${FONT}`; g.fillStyle = '#6b5a7a'; g.fillText(sub, bx + pad, y); }
+  g.restore();
+}
+
+// ---------- Mensaje centrado bajo el sofá ----------
+function drawCenter() {
+  if (!center) return;
+  const k = S.settings.textScale || 1;
+  const exiting = now > center.until;
+  const a = exiting ? Math.max(0, 1 - (now - center.until) / EXIT) : ease((now - center.t0) / 0.4);
+  g.save(); g.globalAlpha = a;
+  const cy = H - 96 + (1 - a) * 40;
+  g.font = `900 ${Math.round(60 * k)}px ${FONT}`;
+  let title = center.title, tw = g.measureText(title).width;
+  const maxW = 1040;
+  if (tw > maxW) { g.font = `900 ${Math.round(60 * k * maxW / tw)}px ${FONT}`; tw = maxW; }
+  const tFont = g.font;
+  g.font = `800 ${Math.round(38 * k)}px ${FONT}`;
+  const lines = center.text ? wrap(center.text, maxW, 2) : [];
+  let w = tw; for (const l of lines) w = Math.max(w, g.measureText(l).width);
+  const bh = 84 * k + lines.length * 46 * k, bw = w + 70;
+  const bx = W / 2 - bw / 2, by = Math.min(H - bh - 10, cy - bh / 2);
+  box(bx, by, bw, bh, 'rgba(20,14,30,.9)', '#ffd43b', 8);
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  g.font = tFont; outline(title, W / 2, by + 14 * k, center.color || '#ffe066', 0);
+  g.font = `800 ${Math.round(38 * k)}px ${FONT}`;
+  lines.forEach((l, i) => { g.fillStyle = '#ffffff'; g.fillText(l, W / 2, by + 82 * k + i * 46 * k); });
+  g.restore();
+}
+
+// ---------- Efectos ----------
+const parts = [];
+function burstHearts(s) {
+  const x = s.side === 'left' ? 200 : W - 200;
+  for (let i = 0; i < 6; i++) parts.push({ e: rand(['❤️', '💖', '💗']), x: x + (Math.random() - 0.5) * 160, y: H - 260,
+    vx: (Math.random() - 0.5) * 80, vy: -160 - Math.random() * 160, t: 0, life: 1.6, size: 44 + Math.random() * 26 });
+}
+function sparkles(x, y) {
+  for (let i = 0; i < 14; i++) parts.push({ e: rand(['✨', '⭐', '💎']), x, y, vx: (Math.random() - 0.5) * 520,
+    vy: (Math.random() - 0.7) * 380, t: 0, life: 1.4, size: 36 + Math.random() * 24, grav: 300 });
+}
+function poof(x, y) {
+  for (let i = 0; i < 12; i++) { const ang = i / 12 * Math.PI * 2;
+    parts.push({ px: true, x, y, vx: Math.cos(ang) * 260, vy: Math.sin(ang) * 200, t: 0, life: 0.6, size: 26 }); }
+}
+function drawParts(dt) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.t += dt;
+    if (p.t > p.life) { parts.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt; if (p.grav) p.vy += p.grav * dt;
+    g.globalAlpha = 1 - p.t / p.life;
+    if (p.px) { g.fillStyle = '#ffffff'; const s = p.size * (1 - p.t / p.life * 0.5); g.fillRect(p.x - s / 2, p.y - s / 2, s, s); }
+    else { g.font = `${Math.round(p.size)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(p.e, p.x, p.y); }
+  }
+  g.globalAlpha = 1;
+}
+
+// ---------- Utilidades de dibujo ----------
+function box(x, y, w, h, fill, stroke, lw) {
+  const r = 16;
+  g.beginPath(); g.roundRect(x, y, w, h, r);
+  g.fillStyle = fill; g.fill();
+  if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); }
+}
+function outline(text, x, y, color, lw) {
+  if (lw) { g.lineJoin = 'round'; g.lineWidth = lw; g.strokeStyle = '#1d1420'; g.strokeText(text, x, y); }
+  g.fillStyle = color; g.fillText(text, x, y);
+}
+
+// ---------- Escena ----------
+let roomCache = null;
+function drawScene() {
+  const bg = img(S.scene && S.scene.background);
+  if (bg) g.drawImage(bg, 0, 0, W, H);
+  else {
+    if (!roomCache) { roomCache = document.createElement('canvas'); roomCache.width = W; roomCache.height = H;
+      DRAW8.drawRoom(roomCache.getContext('2d'), W, H, FLOOR); }
+    g.drawImage(roomCache, 0, 0);
+  }
+  const so = img(S.scene && S.scene.sofa);
+  if (so) {
+    const w = (S.scene.sofaWidth || 760), h = so.naturalHeight * w / so.naturalWidth;
+    g.drawImage(so, W / 2 - w / 2, FLOOR + (S.scene.sofaBottomOffset || 0) - h, w, h);
+  } else DRAW8.drawSofa(g, W / 2, FLOOR);
+  if (!sofa.size) {
+    const k = S.settings.textScale || 1;
+    g.font = `900 ${Math.round(40 * k)}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    outline('¡Comenta y regala para', W / 2, 500, '#ffffff', 8);
+    outline('sentarte en el sofá!', W / 2, 548, '#ffe066', 8);
+  }
+}
+
+// ---------- Bucle ----------
+let last = performance.now();
+function loop(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t; now += dt;
+  updateSofa(dt); updateSlots();
+  g.clearRect(0, 0, W, H);
+  drawScene();
+  drawSofaActors();
+  drawCenter();
+  drawSlots();
+  drawParts(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- Sonidos (Web Audio, sin archivos). ?mute=1 o el panel los apagan ----------
+let audio = null, master = null;
+function ac() {
+  if (MUTED || S.settings.sound === false) return null;
+  if (!audio) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    audio = new AC(); master = audio.createGain(); master.gain.value = 0.3; master.connect(audio.destination); }
+  if (audio.state === 'suspended') audio.resume().catch(() => {});
+  return audio;
+}
+['pointerdown', 'keydown'].forEach(e => addEventListener(e, () => ac(), { once: true }));
+function tone({ freq, to, type = 'square', at = 0, dur = 0.12, vol = 0.3 }) {
+  const a = ac(); if (!a) return;
+  const t = a.currentTime + at, o = a.createOscillator(), gg = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  gg.gain.setValueAtTime(0.0001, t); gg.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+  gg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(gg).connect(master); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {   // sonidos tipo consola de 8 bits
+  join() { [523, 659, 784, 1047].forEach((f, i) => tone({ freq: f, at: i * 0.08, dur: 0.14, vol: 0.22 })); },
+  chat() { tone({ freq: 880, at: 0, dur: 0.05, vol: 0.18 }); tone({ freq: 1175, at: 0.06, dur: 0.07, vol: 0.18 }); },
+  _l: 0,
+  like() { const n = performance.now(); if (n - this._l < 150) return; this._l = n; tone({ freq: 1400, to: 700, dur: 0.06, vol: 0.12 }); },
+  gift(v) { const n = v >= 1000 ? 8 : v >= 100 ? 6 : 4;
+    for (let i = 0; i < n; i++) tone({ freq: 660 * Math.pow(2, i / 4), at: i * 0.06, dur: 0.12, vol: 0.2 }); },
+  switch() { tone({ freq: 300, to: 1200, type: 'square', dur: 0.25, vol: 0.18 }); },
+};
+
+// ---------- Conexión ----------
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', role: 'simpsons' }));
+  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'sstate') {
+      const sceneChanged = JSON.stringify(m.scene) !== JSON.stringify(S.scene);
+      S = m; if (sceneChanged) roomCache = null;
+      syncSofa(m.top || []);
+    }
+    if (m.type === 'sevent') { EmoteText.preload(m.emotes); enqueue({ ...m, count: Number(m.count) || 1 }); }
+  };
+}
+connect();
+</script>
+</body>
+</html>

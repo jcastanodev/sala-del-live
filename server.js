@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { TikTokLiveConnection, WebcastEvent, ControlEvent } = require('tiktok-live-connector');
+const { normalizeChat } = require('./tiktok-emoji');
 
 const PORT = Number(process.env.PORT) || 3000;
 const USERNAME = (process.argv[2] || process.env.TIKTOK_USER || '').replace(/^@/, '').trim();
@@ -174,7 +175,128 @@ function bannerData() {
     top: topScores(TOP_SIZE),
   };
 }
-const sendBanner = () => send('banner', bannerData());
+const sendBanner = () => { send('banner', bannerData()); sendSimpsons(); };
+
+// ---------- Banner 16:9 "/simpsons" (sala con sofá y personajes) ----------
+// Los personajes se definen en public/simpsons/characters.json (nombre, alias, frases y
+// sprites opcionales). Cada usuario recibe un personaje; si comenta el nombre (o un alias)
+// de otro personaje, cambia a ese personaje.
+const CHARS_FILE = path.join(__dirname, 'public', 'simpsons', 'characters.json');
+const SIMP_FILE = path.join(__dirname, 'simpsons.json');
+const SIMP_DEFAULTS = {
+  showJoin: true, showChat: true, showLikes: true, showGifts: true, switchByName: true,
+  sound: true, peekSeconds: 6, welcomeSeconds: 7, textScale: 1, sofaSeats: 3,
+};
+const MAX_ASSIGN = 2000;
+let simp = { settings: { ...SIMP_DEFAULTS }, assign: {} };            // assign: id -> id de personaje
+try { const d = JSON.parse(fs.readFileSync(SIMP_FILE, 'utf8'));
+      simp = { settings: { ...SIMP_DEFAULTS, ...d.settings }, assign: d.assign || {} }; } catch {}
+let simpTimer = null;
+const saveSimp = () => { clearTimeout(simpTimer); simpTimer = setTimeout(() =>
+  fs.writeFile(SIMP_FILE, JSON.stringify(simp, null, 2), () => {}), 1000); };
+
+let charsDoc = { scene: {}, characters: [] };
+function loadChars() {
+  try { charsDoc = JSON.parse(fs.readFileSync(CHARS_FILE, 'utf8')); }
+  catch (e) { console.log('No se pudo leer characters.json:', e.message); }
+  if (!Array.isArray(charsDoc.characters)) charsDoc.characters = [];
+}
+loadChars();
+// Si editas characters.json a mano, se recarga solo
+fs.watchFile(CHARS_FILE, { interval: 1500 }, () => { loadChars(); sendSimpsons(); sendState(); });
+const saveChars = () => fs.writeFile(CHARS_FILE, JSON.stringify(charsDoc, null, 2), () => {});
+
+const enabledChars = () => charsDoc.characters.filter(c => c.enabled !== false);
+const charById = id => charsDoc.characters.find(c => c.id === id);
+const recentUsers = [];                       // últimos usuarios vistos, para el panel
+function seenUser(id, name) {
+  const i = recentUsers.findIndex(u => u.id === id);
+  if (i >= 0) recentUsers.splice(i, 1);
+  recentUsers.unshift({ id, name, time: Date.now() });
+  if (recentUsers.length > 40) recentUsers.pop();
+}
+
+function setAssign(id, charId) {
+  delete simp.assign[id]; simp.assign[id] = charId;               // al final = más reciente
+  const keys = Object.keys(simp.assign);
+  if (keys.length > MAX_ASSIGN) delete simp.assign[keys[0]];
+  saveSimp();
+}
+// Personaje del usuario; si no tiene, se le asigna el menos usado entre los recientes
+function charOf(id) {
+  const cur = simp.assign[id];
+  if (cur && charById(cur) && charById(cur).enabled !== false) return cur;
+  const list = enabledChars();
+  if (!list.length) return null;
+  const recent = Object.values(simp.assign).slice(-12);
+  const uses = c => recent.filter(x => x === c.id).length;
+  const min = Math.min(...list.map(uses));
+  const pick = pickOf(list.filter(c => uses(c) === min)).id;
+  setAssign(id, pick);
+  return pick;
+}
+
+// "homero", "!homero", "soy homero", "quiero ser homero"… (sin tildes ni mayúsculas)
+const norm = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function matchCharacter(text) {
+  const t = norm(text).replace(/^(soy|quiero ser|ahora soy|cambio a|cambiar a) /, '');
+  if (!t) return null;
+  return enabledChars().find(c => [c.name, ...(c.aliases || [])].some(n => n && norm(n) === t)) || null;
+}
+
+function simpEvent(kind, id, name, extra = {}) {
+  send('simpsons', { type: 'sevent', kind, id, name, char: charOf(id), ...extra });
+}
+function simpData() {
+  return {
+    type: 'sstate', settings: simp.settings, scene: charsDoc.scene || {}, characters: charsDoc.characters,
+    top: topScores(simp.settings.sofaSeats).map(u => ({ id: u.id, name: u.name, points: u.points, char: charOf(u.id) })),
+  };
+}
+function sendSimpsons() { send('simpsons', simpData()); }
+function simpPanelState() {
+  return {
+    settings: simp.settings, characters: charsDoc.characters, scene: charsDoc.scene || {},
+    recent: recentUsers.map(u => ({ ...u, char: charOf(u.id) })),
+    sofa: simpData().top,
+    screens: [...wss.clients].filter(c => c.role === 'simpsons').length,
+  };
+}
+
+function simpSettings(s) {
+  if (!s || typeof s !== 'object') return;
+  for (const k of Object.keys(SIMP_DEFAULTS)) {
+    if (!(k in s)) continue;
+    if (typeof SIMP_DEFAULTS[k] === 'boolean') simp.settings[k] = !!s[k];
+    else { const n = Number(s[k]); if (Number.isFinite(n)) simp.settings[k] = n; }
+  }
+  const S = simp.settings;
+  S.peekSeconds = Math.max(2, Math.min(30, S.peekSeconds));
+  S.welcomeSeconds = Math.max(2, Math.min(30, S.welcomeSeconds));
+  S.textScale = Math.max(0.6, Math.min(1.6, S.textScale));
+  S.sofaSeats = Math.max(1, Math.min(3, Math.round(S.sofaSeats)));
+  saveSimp(); sendSimpsons(); sendState();
+}
+
+// Edición de un personaje desde el panel (nombre, alias, activo)
+function simpEditChar(m) {
+  const c = charById(m.charId);
+  if (!c) return;
+  if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 40);
+  if (Array.isArray(m.aliases)) c.aliases = m.aliases.map(a => String(a).trim().slice(0, 40)).filter(Boolean).slice(0, 20);
+  if (typeof m.enabled === 'boolean') c.enabled = m.enabled;
+  saveChars(); sendSimpsons(); sendState();
+}
+
+function simpSwitch(id, name, ch, reason) {
+  if (simp.assign[id] === ch.id) return false;
+  setAssign(id, ch.id);
+  logEvent('look', id, name, `cambió a ${ch.name}${reason ? ' (' + reason + ')' : ''}`);
+  simpEvent('switch', id, name, { charName: ch.name });
+  sendSimpsons(); sendState();
+  return true;
+}
 
 // ---------- Ajustar la sala al número de espectadores ----------
 // TikTok no avisa quién sale, pero sí cuántos espectadores hay. Con la opción activa,
@@ -228,17 +350,31 @@ function userJoined(id, name) {
   touch(id); autoKicked.delete(id);
   logEvent('join', id, name);
   send('overlay', { type: 'join', id, name, look: lookOf(id) });
+  seenUser(id, name);
+  if (simp.settings.showJoin) simpEvent('join', id, name);
   lastJoin = { id, name, time: Date.now() }; saveScores(); scheduleBanner();
 }
 
-function userChat(id, name, text) {
-  if (config.blocked[id]) return logEvent('chat-blocked', id, name, text);
-  logEvent('chat', id, name, text);
+// emotes = [{ index, url }] (imágenes de emotes de TikTok, opcional)
+function userChat(id, name, rawText, rawEmotes = []) {
+  const { text, plain, emotes } = normalizeChat(rawText, rawEmotes);
+  if (!text.trim()) return;
+  if (config.blocked[id]) return logEvent('chat-blocked', id, name, plain);
+  logEvent('chat', id, name, plain);
   touch(id); autoKicked.delete(id);
   // el overlay lo hace entrar si no está sentado
-  send('overlay', { type: 'chat', id, name, text, look: lookOf(id) });
+  send('overlay', { type: 'chat', id, name, text, emotes, look: lookOf(id) });
   // comentar "cambio" le da una apariencia nueva
   if (isChangeCommand(text)) changeLook(id, name, null, 'comentó "cambio"');
+  seenUser(id, name);
+  // banner /simpsons: comentar el nombre de un personaje cambia al usuario a ese personaje
+  // "cambio" = personaje aleatorio (distinto al actual); el nombre de un personaje = ese personaje
+  let ch = simp.settings.switchByName && matchCharacter(text);
+  if (!ch && simp.settings.switchByName && isChangeCommand(text)) {
+    const cur = charOf(id), others = enabledChars().filter(c => c.id !== cur);
+    if (others.length) ch = pickOf(others);
+  }
+  if (!(ch && simpSwitch(id, name, ch, `comentó "${plain}"`)) && simp.settings.showChat) simpEvent('chat', id, name, { text, emotes });
   addPoints(id, name, 'comment', 1);
 }
 
@@ -250,6 +386,8 @@ function userGift(id, name, gift) {
   touch(id); autoKicked.delete(id);
   // el overlay lo hace entrar si no está sentado
   send('overlay', { type: 'gift', id, name, gift, look: lookOf(id) });
+  seenUser(id, name);
+  if (simp.settings.showGifts) simpEvent('gift', id, name, { gift });
   addPoints(id, name, 'gift', gift.diamonds * gift.count);
 }
 
@@ -266,6 +404,8 @@ function userLike(id, name, count) {
   if (config.blocked[id] || !(count > 0)) return;
   ensureInRoom(id, name);
   send('overlay', { type: 'like', id, count });   // solo para el sonido
+  seenUser(id, name);
+  if (simp.settings.showLikes) simpEvent('like', id, name, { count });
   addPoints(id, name, 'like', count);
 }
 
@@ -302,8 +442,11 @@ function setLayout(rows, cols) {
 
 // ---------- Servidor web ----------
 const PUBLIC = path.join(__dirname, 'public');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
+               '.json': 'application/json; charset=utf-8', '.gif': 'image/gif', '.webp': 'image/webp',
+               '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
+const safeDecode = p => { try { return decodeURIComponent(p); } catch { return null; } };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const q = k => url.searchParams.get(k);
@@ -315,12 +458,16 @@ const server = http.createServer((req, res) => {
     userJoined('test-' + name, name);
     return reply('Entró: ' + name);
   }
-  if (url.pathname === '/test/chat') {                // /test/chat?name=Pepito&text=hola
-    userChat('test-' + q('name'), q('name'), q('text') || 'hola!');
+  if (url.pathname === '/test/chat') {                // /test/chat?name=Pepito&text=hola[smile]&emote=https://…png
+    const emote = q('emote');
+    userChat('test-' + q('name'), q('name'), q('text') || (emote ? '' : 'hola!'), emote ? [{ url: emote }] : []);
     return reply('Comentó: ' + q('name'));
   }
 
-  const route = { '/': 'index.html', '/panel': 'panel.html', '/banner': 'banner.html' }[url.pathname] || url.pathname;
+  const route = { '/': 'index.html', '/panel': 'panel.html', '/banner': 'banner.html',
+                  '/simpsons': 'simpsons/index.html', '/simpsons/': 'simpsons/index.html',
+                  '/simpsons/panel': 'simpsons/panel.html' }[url.pathname] || safeDecode(url.pathname);
+  if (route === null) { res.writeHead(400); return res.end(); }
   const file = path.normalize(path.join(PUBLIC, route));
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
@@ -348,6 +495,7 @@ function sendState() {
     top: topScores(10), scored: scores.size, maxScored: MAX_SCORES, points: POINTS,
     banners: [...wss.clients].filter(c => c.role === 'banner').length,
     overlays: [...wss.clients].filter(c => c.role === 'overlay').length,
+    simpsons: simpPanelState(),
   });
 }
 
@@ -355,12 +503,13 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m.type === 'hello') {
-      ws.role = ['panel', 'banner'].includes(m.role) ? m.role : 'overlay';
+      ws.role = ['panel', 'banner', 'simpsons'].includes(m.role) ? m.role : 'overlay';
       if (ws.role === 'overlay') {
         ws.send(JSON.stringify({ type: 'config', rows: config.rows, cols: config.cols }));
         ws.send(JSON.stringify({ type: 'restore', people: roster }));   // recuperar la sala
       }
       else if (ws.role === 'banner') ws.send(JSON.stringify(bannerData()));
+      else if (ws.role === 'simpsons') ws.send(JSON.stringify(simpData()));
       else ws.send(JSON.stringify({ type: 'events', events }));
       return sendState();
     }
@@ -381,6 +530,10 @@ wss.on('connection', ws => {
     if (m.type === 'resetScores') resetScores();
     if (m.type === 'removeScore' && m.id) removeScore(m.id);
     if (m.type === 'randomLook' && m.id) changeLook(m.id, m.name, null, 'aspecto aleatorio (panel)');
+    // banner /simpsons
+    if (m.type === 'sSettings') simpSettings(m.settings);
+    if (m.type === 'sEditChar') simpEditChar(m);
+    if (m.type === 'sAssign' && m.id) { const c = charById(m.charId); if (c) simpSwitch(m.id, m.name || m.id, c, 'panel'); }
     if (m.type === 'setLook' && m.id) { const l = validLook(m.look); if (l) changeLook(m.id, m.name, l, 'aspecto editado (panel)'); }
     // herramientas de desarrollador (pasan por los mismos filtros que TikTok)
     if (m.type === 'testJoin' && m.name) userJoined(m.id || 'test-' + m.name, m.name);
@@ -463,8 +616,22 @@ function connectTikTok() {
   conn.on(WebcastEvent.CHAT, data => {
     if (isDuplicate(data)) return;
     const u = userOf(data);
-    const text = data.comment || data.content;
-    if (u && text) userChat(u.id, u.name, text);
+    const text = data.comment || data.content || '';
+    // emotes de suscriptor: formato nuevo { index, emote: { image } }, antiguo { placeInComment, image }
+    const emotes = (data.emotes || []).map(e => ({
+      index: Number(e.index ?? e.placeInComment),
+      url: firstUrl((e.emote || e).image) || (e.emote || e).emoteImageUrl,
+    }));
+    if (u && (text || emotes.length)) userChat(u.id, u.name, text, emotes);
+  });
+
+  // Mensajes que son solo stickers/emotes (sin texto)
+  conn.on(WebcastEvent.EMOTE, data => {
+    if (isDuplicate(data)) return;
+    const u = userOf(data);
+    const list = data.emoteList || (data.emote ? [data.emote] : []);
+    const emotes = list.map(e => ({ url: firstUrl(e.image) || e.emoteImageUrl }));
+    if (u && emotes.length) userChat(u.id, u.name, '', emotes);
   });
 
   conn.on(WebcastEvent.GIFT, data => {

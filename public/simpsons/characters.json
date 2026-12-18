@@ -1,0 +1,144 @@
+{
+  "_ayuda": [
+    "Personajes del banner /simpsons. Puedes añadir todos los que quieras copiando un bloque.",
+    "id: identificador único (sin espacios). name: nombre que se muestra. aliases: otras palabras que, al comentarlas, cambian al usuario a este personaje.",
+    "pixel: dibujo 8 bits incluido que se usa si no hay sprites (papa, mama, hijo, hija, bebe).",
+    "sprites: tus imágenes (PNG con fondo transparente) dentro de public/simpsons/assets/. Todas apoyadas en los pies (parte de abajo).",
+    "  stand = de pie, blink = de pie con ojos cerrados, talk = de pie con la boca abierta,",
+    "  walk = lista de fotogramas al caminar, sit = sentado (pies en el suelo), sitBlink, sitTalk.",
+    "  Si falta alguno se usa el más parecido (por ejemplo, sin talk se usa stand).",
+    "height: altura en píxeles del banner (1600 × 900) cuando está de pie. sitHeight: altura sentado.",
+    "phrases.welcome: invitaciones a comentar al entrar ({user} = nombre). phrases.switch: lo que dice al elegirlo.",
+    "scene.background y scene.sofa: imágenes opcionales en assets/ para el fondo (1600 × 900) y el sofá (se centra sobre el suelo)."
+  ],
+  "scene": {
+    "background": null,
+    "sofa": null
+  },
+  "characters": [
+    {
+      "id": "papa",
+      "name": "Beto",
+      "aliases": ["papa", "papá"],
+      "enabled": true,
+      "pixel": "papa",
+      "sprites": null,
+      "height": 390,
+      "sitHeight": 330,
+      "phrases": {
+        "welcome": [
+          "¡Pásale, {user}! Aquí sobra sofá. ¿Qué cuentas?",
+          "Ey {user}, ¿desde dónde nos ves? Escríbelo, ándale.",
+          "Mientras busco la botana... ¡échate un comentario, {user}!",
+          "¡Qué milagro, {user}! Saluda en el chat, no seas tímido.",
+          "Uf, qué cansado estoy... pero tú escribe algo, {user}.",
+          "¿Alguien vio el control de la tele? {user}, dime en el chat."
+        ],
+        "switch": [
+          "¡Ahora el que manda en este sofá soy yo!",
+          "¿Quién se acabó la botana? ¡Confiesen!",
+          "Llegó el jefe de la casa. Bueno... uno de ellos."
+        ]
+      }
+    },
+    {
+      "id": "mama",
+      "name": "Rosa",
+      "aliases": ["mama", "mamá"],
+      "enabled": true,
+      "pixel": "mama",
+      "sprites": null,
+      "height": 380,
+      "sitHeight": 320,
+      "phrases": {
+        "welcome": [
+          "Bienvenido, {user}, mi vida. ¿Ya comiste? Cuéntanos.",
+          "Ay, {user}, pasa y límpiate los pies. ¿Qué tal tu día?",
+          "Qué gusto verte, {user}. Escríbenos, aquí te queremos.",
+          "{user}, cariño, saluda a todos en los comentarios.",
+          "Siéntate, {user}, que ya sirvo el café. ¿De dónde nos ves?",
+          "Mmm, {user}, esa cara dice que tienes algo que contar..."
+        ],
+        "switch": [
+          "A ver, a ver... aquí se pone orden.",
+          "¡Nadie se sienta en el sofá con los zapatos puestos!",
+          "Ya llegué yo, así que pórtense bien."
+        ]
+      }
+    },
+    {
+      "id": "hijo",
+      "name": "Nico",
+      "aliases": ["hijo"],
+      "enabled": true,
+      "pixel": "hijo",
+      "sprites": null,
+      "height": 300,
+      "sitHeight": 260,
+      "phrases": {
+        "welcome": [
+          "¡Ey {user}! A que no comentas en 3, 2, 1...",
+          "¿Qué onda, {user}? Escribe algo épico.",
+          "¡Llegó {user}! Ahora sí se armó. ¡Comenta!",
+          "Psst, {user}... escribe 'hola' y te dejo mi lugar. Mentira. ¡Pero escribe!",
+          "Yo no fui, {user}. ¿Y tú qué cuentas?",
+          "{user}, el último en comentar lava los platos."
+        ],
+        "switch": [
+          "¡Yo no fui! ...Bueno, a lo mejor sí.",
+          "¡Agárrense, que aquí vengo!",
+          "Ahora sí empieza el relajo."
+        ]
+      }
+    },
+    {
+      "id": "hija",
+      "name": "Vale",
+      "aliases": ["hija"],
+      "enabled": true,
+      "pixel": "hija",
+      "sprites": null,
+      "height": 290,
+      "sitHeight": 250,
+      "phrases": {
+        "welcome": [
+          "Hola, {user}. Dato curioso: los que comentan son más felices.",
+          "Bienvenido, {user}. ¿Qué estás leyendo? Cuéntanos.",
+          "{user}, tu opinión es importante. Escríbela en el chat.",
+          "Según mis cálculos, {user}, ahora toca un comentario tuyo.",
+          "¡Hola {user}! ¿Tienes una pregunta? Hazla en el chat.",
+          "{user}, ¿sabías que un saludo mejora el live un 100%?"
+        ],
+        "switch": [
+          "Elección lógica. Muy bien pensado.",
+          "Por fin alguien con criterio en este sofá.",
+          "Traje mi libro, por si se ponen aburridos."
+        ]
+      }
+    },
+    {
+      "id": "bebe",
+      "name": "Toto",
+      "aliases": ["bebe", "bebé"],
+      "enabled": true,
+      "pixel": "bebe",
+      "sprites": null,
+      "height": 190,
+      "sitHeight": 170,
+      "phrases": {
+        "welcome": [
+          "¡Ba-ba! ¡{user}! ¡Gu-gu!",
+          "Ta-ta... {user}... ¡escibe! 🍼",
+          "¡Aaah! ¡{user}! ¡Hola hola!",
+          "Mmm... {user}... ¿tete? ¡Comenta!",
+          "¡Ji ji! ¡{user}! ¡Bibi!"
+        ],
+        "switch": [
+          "¡Gu-gu ga-ga!",
+          "*chuc chuc* 🍼",
+          "¡Yo! ¡Yo! ¡Ji ji!"
+        ]
+      }
+    }
+  ]
+}
